@@ -1,5 +1,6 @@
 import Link from "next/link"
 import { linkedInCredentials } from "src/server/auth/linkedin"
+import { jobSearchConfig } from "src/server/job-search/client"
 import { usageTabVisible } from "src/server/llm/usage"
 import { isLocalInstall } from "src/server/local-install"
 import { translator, type Locale } from "src/app/i18n/copy"
@@ -33,7 +34,8 @@ export async function SiteFrame({
   locale: Locale
   children: React.ReactNode
   variant?: "page" | "bare" | "focus"
-  width?: "narrow" | "focus"
+  /** "wide": no max width, for a page whose table uses the whole window (/jobs) */
+  width?: "narrow" | "focus" | "wide"
   /** @deprecated use variant="bare" */
   bare?: boolean
   /** A setup step's page while the checklist is unfinished: a way back to /setup (see setupBack) */
@@ -49,7 +51,13 @@ export async function SiteFrame({
       <main
         id="main"
         className={`container page${
-          width === "narrow" ? " container--narrow" : width === "focus" ? " container--focus" : ""
+          width === "narrow"
+            ? " container--narrow"
+            : width === "focus"
+              ? " container--focus"
+              : width === "wide"
+                ? " container--wide"
+                : ""
         }`}
       >
         {children}
@@ -81,6 +89,7 @@ export async function SiteFrame({
               app={app}
               setup={isLocalInstall()}
               usage={app && usageTabVisible(user?.role)}
+              jobs={app && jobSearchConfig() !== null}
             />
           )}
           {setupBack && kind !== "focus" ? (

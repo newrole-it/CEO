@@ -1,31 +1,14 @@
 import { redirect } from "next/navigation"
-import { invoke } from "src/app/rpc"
-import { SiteFrame } from "src/app/components/site/SiteFrame"
-import { translator } from "src/app/i18n/copy"
-import { getLocale } from "src/app/i18n/server"
-import getCurrentUser from "src/app/users/queries/getCurrentUser"
-import { EVALUATION_LIMIT } from "src/server/offer-search/run"
-import { OfferSearchScreen } from "./OfferSearchScreen"
-import getOfferSearch from "./queries/getOfferSearch"
+import { jobSearchConfig } from "src/server/job-search/client"
+import { toApplyPath } from "src/shared/applications"
 
 export const dynamic = "force-dynamic"
 
-export async function generateMetadata() {
-  const t = translator(await getLocale())
-  return { title: t("os.title") }
-}
-
 /**
- * "Znajdź oferty": filters proposed from the profile (or the last search's), a search on the web
- * in the background, and its results to add to Offers or dismiss (src/server/offer-search).
+ * The earlier "Znajdź oferty" address. Its search is now "Znajdź pracę" (/jobs); without the jobs
+ * lab (JOB_SEARCH_URL and JOB_SEARCH_TOKEN) there is no search, and Applications → "Do wysłania"
+ * is where offers are added by hand.
  */
-export default async function OfferSearchPage() {
-  const [locale, user] = await Promise.all([getLocale(), invoke(getCurrentUser, null)])
-  if (!user) redirect(`/login?returnTo=${encodeURIComponent("/offers/search")}`)
-  const view = await invoke(getOfferSearch, null)
-  return (
-    <SiteFrame user={user} locale={locale}>
-      <OfferSearchScreen initial={view} evaluationLimit={EVALUATION_LIMIT} />
-    </SiteFrame>
-  )
+export default function OfferSearchPage() {
+  redirect(jobSearchConfig() ? "/jobs" : toApplyPath(null))
 }

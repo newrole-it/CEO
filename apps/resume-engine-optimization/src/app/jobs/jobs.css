@@ -1,0 +1,256 @@
+/* "Znajdź pracę" (/jobs): the page has no max width (SiteFrame width="wide"), so the results
+   table uses the whole window; the header and the form keep the usual reading width.
+   The results table. Builds on .table and .table-wrap (styles/pages.css).
+   The table scrolls inside its own box, both ways, so the header row can stay in view. */
+
+.jobs-narrow {
+  width: 100%;
+  max-width: 1192px;
+  margin: 0 auto;
+}
+
+.jobs-table-wrap {
+  overflow: auto;
+  max-height: calc(100vh - 140px);
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+}
+.jobs-table {
+  min-width: 1040px;
+  font-size: 13px;
+}
+.jobs-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--surface-2);
+}
+.jobs-table th,
+.jobs-table td {
+  padding: 8px 10px;
+  vertical-align: middle;
+}
+.jobs-table th[aria-sort] {
+  padding: 0;
+}
+.jobs-sort {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.jobs-sort:hover {
+  color: var(--text);
+}
+.jobs-sort svg {
+  width: 14px;
+  height: 14px;
+  opacity: 0.4;
+}
+.jobs-table th[aria-sort="ascending"] .jobs-sort svg,
+.jobs-table th[aria-sort="descending"] .jobs-sort svg {
+  opacity: 1;
+  color: var(--primary);
+}
+
+.jobs-row {
+  cursor: pointer;
+  transition: background var(--t-fast);
+}
+.jobs-row:hover,
+.jobs-row[data-open] {
+  background: var(--surface-2);
+}
+/* the detail row carries the line under the pair */
+.jobs-table tr.jobs-row[data-open] > * {
+  border-bottom: 0;
+}
+.jobs-detail-row > td {
+  background: var(--surface-2);
+}
+
+.jobs-score {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.jobs-score__n {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.jobs-score__lab {
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* the role is the row's header cell: it reads like the other cells */
+.jobs-table tbody th.jobs-cell--role {
+  background: none;
+  color: inherit;
+  font-size: inherit;
+  font-weight: 400;
+  white-space: normal;
+}
+.jobs-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  color: var(--text);
+  font-weight: 600;
+  text-decoration: none;
+}
+/* the widths sit on blocks inside the cells: a <td> max-width is not kept by auto table layout */
+.jobs-title > span:first-child {
+  display: block;
+  max-width: 320px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.jobs-title:hover {
+  color: var(--primary);
+}
+.jobs-title svg {
+  flex: none;
+  width: 13px;
+  height: 13px;
+  opacity: 0.6;
+}
+.jobs-sub {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  color: var(--text-muted);
+}
+
+.jobs-cell--pay,
+.jobs-cell--added {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.jobs-pay {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.jobs-place {
+  display: block;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.jobs-fit {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.jobs-fit svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+.jobs-fit__text {
+  display: block;
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.jobs-fit--ok svg {
+  color: var(--success);
+}
+.jobs-fit--risk svg {
+  color: var(--warning);
+}
+
+.jobs-actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  width: 100%;
+  white-space: nowrap;
+}
+.jobs-toggle svg {
+  transition: transform var(--t-fast);
+}
+.jobs-toggle[aria-expanded="true"] svg,
+.jobs-chevron--open {
+  transform: rotate(180deg);
+}
+
+.jobs-table .jobs-group > th {
+  padding: 12px 10px 8px;
+  background: var(--surface);
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--text);
+  white-space: normal;
+  border-top: 1px solid var(--border);
+}
+.jobs-group__title {
+  display: block;
+  font-weight: 600;
+}
+
+.jobs-detail {
+  display: grid;
+  gap: 16px 28px;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  padding: 6px 4px 10px;
+  font-size: 13px;
+}
+.jobs-detail__title {
+  font-size: 13px;
+  font-weight: 650;
+}
+.jobs-detail__group {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+.jobs-detail__note {
+  align-self: center;
+}
+.jobs-detail__list {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.jobs-detail__list > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+.jobs-detail__list--stack > li {
+  display: grid;
+  gap: 2px;
+}
+.jobs-detail__list svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+
+/* .stack and table rows set their own display, which would show a hidden part */
+.jobs-fields[hidden],
+.jobs-detail-row[hidden] {
+  display: none;
+}

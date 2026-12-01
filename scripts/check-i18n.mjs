@@ -2,7 +2,7 @@
  * npm run check:i18n: no interface text is written straight into a component. Every word a person
  * reads comes from a copy file (the i18n/ folder and the packages' copy*.ts), in every language.
  *
- * In every .tsx file under apps/ (tests aside) it flags:
+ * In every .tsx file under apps/ (tests and SKIP_PATHS aside) it flags:
  * - JSX text with a letter in it: <p>Saved</p>
  * - a string in JSX, also as a branch of a ternary or after && / || / ??: {busy ? "Saving…" : null}
  * - a string given to an attribute a person reads (aria-label, title, placeholder, alt, label, …)
@@ -17,13 +17,20 @@
  */
 import { readdirSync, readFileSync } from "node:fs"
 import { createRequire } from "node:module"
-import { dirname, join, relative } from "node:path"
+import { dirname, join, relative, sep } from "node:path"
 import { fileURLToPath } from "node:url"
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..")
 const ts = createRequire(join(ROOT, "package.json"))("typescript")
 
 const SKIP_DIRS = new Set(["node_modules", ".next", ".output", ".wxt", ".data", "dist", "coverage"])
+/**
+ * Folders left out by their exact path from the repository root, not by name and not with what
+ * lies next to them. apps/jobs-lab/src/app holds the jobs lab's screens: a developer test bench in
+ * English only, not part of newrole.it's release (apps/jobs-lab/README.md). Text a newrole.it user
+ * reads never goes in there, and the rest of apps/jobs-lab is still checked.
+ */
+const SKIP_PATHS = new Set(["apps/jobs-lab/src/app"])
 const TEST = /\.(test|spec)\.tsx$/
 const LETTER = /\p{L}/u
 const URL_LIKE = /^(https?:\/\/\S*|[\w-]+(\.[\w-]+)+(\/\S*)?)$/
@@ -55,6 +62,7 @@ function* tsxFiles(dir) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     if (SKIP_DIRS.has(entry.name)) continue
     const path = join(dir, entry.name)
+    if (entry.isDirectory() && SKIP_PATHS.has(relative(ROOT, path).split(sep).join("/"))) continue
     if (entry.isDirectory()) yield* tsxFiles(path)
     else if (entry.name.endsWith(".tsx") && !TEST.test(entry.name)) yield path
   }

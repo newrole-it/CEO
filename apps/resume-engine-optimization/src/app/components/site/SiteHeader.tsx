@@ -7,6 +7,7 @@ import { useMutation } from "src/app/rpc-hooks"
 import {
   BookOpen,
   BookOpenText,
+  BriefcaseBusiness,
   ChevronDown,
   ClipboardList,
   Coins,
@@ -85,11 +86,22 @@ export const APP_TABS = [
   { href: "/profile", key: "nav.profile", icon: UserRound },
 ] as const
 
+/** "Znajdź pracę": a tab only when the jobs lab is configured (the server decides, SiteFrame). */
+const JOBS_TAB = { href: "/jobs", key: "nav.jobs", icon: BriefcaseBusiness } as const
+
+/** The main tabs, with "Znajdź pracę" right after Applications when it exists. */
+export function appTabs(jobs: boolean) {
+  if (!jobs) return APP_TABS
+  const at = APP_TABS.findIndex((tab) => tab.href === "/applications") + 1
+  return [...APP_TABS.slice(0, at), JOBS_TAB, ...APP_TABS.slice(at)]
+}
+
 export function SiteHeader({
   user,
   app,
   setup,
   usage,
+  jobs,
 }: {
   user: ShellUser
   app: boolean
@@ -97,6 +109,8 @@ export function SiteHeader({
   setup: boolean
   /** The /usage tab exists for this account (usageTabVisible) */
   usage: boolean
+  /** The "Find work" tab exists: the jobs lab is configured (JOB_SEARCH_URL and JOB_SEARCH_TOKEN) */
+  jobs: boolean
 }) {
   const { t } = useCopy()
   const pathname = usePathname()
@@ -110,6 +124,7 @@ export function SiteHeader({
   const signedIn = Boolean(user && user.role !== "GUEST")
   const guest = Boolean(user && user.role === "GUEST")
   const initials = (user?.name || user?.email || "?").trim().slice(0, 1).toUpperCase()
+  const tabs = appTabs(jobs)
 
   useEffect(() => {
     setDrawer(false)
@@ -194,7 +209,7 @@ export function SiteHeader({
           </Link>
           {app ? (
             <nav className="nav" aria-label={t("nav.main")}>
-              {APP_TABS.map((tab) => (
+              {tabs.map((tab) => (
                 <Link key={tab.href} href={tab.href} aria-current={cur(tab.href)}>
                   {t(tab.key)}
                 </Link>
@@ -255,7 +270,7 @@ export function SiteHeader({
                     </Button>
                     {menu ? (
                       <div className="menu" role="menu" ref={menuRef}>
-                        {APP_TABS.map((tab) => (
+                        {tabs.map((tab) => (
                           <Link
                             key={tab.href}
                             className="menu__item"
@@ -307,6 +322,12 @@ export function SiteHeader({
                     {menu ? (
                       <div className="menu" role="menu" ref={menuRef}>
                         <p className="menu__label">{user?.email}</p>
+                        {/* below 900 px the main nav is hidden and the tab bar has no room for it */}
+                        {jobs ? (
+                          <Link className="menu__item is-mobile-only" role="menuitem" href="/jobs">
+                            <BriefcaseBusiness aria-hidden /> {t("nav.jobs")}
+                          </Link>
+                        ) : null}
                         <Link className="menu__item" role="menuitem" href="/profile">
                           <UserRound aria-hidden /> {t("nav.profile")}
                         </Link>

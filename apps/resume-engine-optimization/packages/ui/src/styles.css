@@ -348,6 +348,9 @@ kbd {
 .container--focus {
   max-width: 640px;
 }
+.container--wide {
+  max-width: none;
+}
 
 .page {
   padding-top: 24px;

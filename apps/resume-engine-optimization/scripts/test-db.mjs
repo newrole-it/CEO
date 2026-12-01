@@ -89,6 +89,9 @@ if (isMain) {
       DATABASE_URL: url,
       SESSION_SECRET_KEY: process.env.TEST_SESSION_SECRET_KEY || TEST_SESSION_SECRET,
     }
+    // the jobs lab's switch off: no test reaches a real lab (test/only-test-db.ts also clears it)
+    delete env.JOB_SEARCH_URL
+    delete env.JOB_SEARCH_TOKEN
     process.exit(run(rest[0], rest.slice(1), env))
   } else {
     console.error("Usage: node scripts/test-db.mjs url | prepare | run <command…>")

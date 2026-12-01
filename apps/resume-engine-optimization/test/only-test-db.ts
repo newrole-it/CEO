@@ -10,4 +10,10 @@ if (!/\/[A-Za-z0-9_-]*_test(\?|$)/.test(url)) {
   )
 }
 
+// The jobs lab's switch is off in every flow test: a test that does not inject the lab (an
+// eraseAccount, a search) must never reach a real lab with a test user's id. Tests that need the
+// switch on set these themselves, with a fake lab.
+delete process.env.JOB_SEARCH_URL
+delete process.env.JOB_SEARCH_TOKEN
+
 export {}

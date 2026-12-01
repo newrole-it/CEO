@@ -6,8 +6,15 @@ import { urlKey } from "src/server/applications/logic"
 import { loadTailorJob } from "src/server/cv/tailor"
 import type { CvLanguage } from "src/server/cv/service"
 import { computeEvaluation } from "src/server/evaluation/service"
-import { runClaudePrompt } from "src/server/llm/claude-cli"
-import { llmProvider } from "src/server/llm/client"
+import {
+  createLabClient,
+  jobSearchConfig,
+  LabError,
+  requesterId,
+  type LabClient,
+  type LabErrorCode,
+  type LabMatch,
+} from "src/server/job-search/client"
 import { hiringConfidenceOf, hiringSelect } from "src/server/offers/hiring-confidence"
 import { ingestOfferPayload } from "src/server/offers/ingest"
 import { readOnlyWhenTailoring } from "src/server/offers/service"
@@ -15,27 +22,49 @@ import type { HttpClient } from "src/server/security/safe-fetch"
 import { SearchFilters } from "src/shared/offer-search"
 import { personFromFilters } from "./filters"
 import { rankResults, screenOffer, type ScreenReason } from "./screen"
-import { findCandidates, type WebRun } from "./web-step"
 
 /**
- * "Find offers": one search, run in the server process (not the BackgroundTask loop, which runs
- * one task at a time). The web step proposes links and nothing else; every link is read as the
- * person's own read, screened by rules, evaluated against the search's filters and ranked. Each
- * result row is written as soon as it is done, so the page can poll them. Only codes, numbers and
- * dates are stored.
+ * "Find work": one search, run in the server process (not the BackgroundTask loop, which runs
+ * one task at a time). The jobs lab searches its offer index for the filters and proposes links
+ * with its own score; every link is read live as the person's own read (a closed or gone posting
+ * drops out), screened by rules, evaluated against the search's filters and ranked. Each result
+ * row is written as soon as it is done, so the page can poll them. Only codes, numbers and dates
+ * are stored, and the lab's fields per link.
  */
 
+/** At most this many lab matches, best lab score first, are read live per search. */
+export const READ_LIMIT = 60
 /** At most this many offers get the evaluation's two model steps per search. */
-export const EVALUATION_LIMIT = 20
-/** The best this many evaluated offers (apply, consider, unknown) are ranked and shown; the rest, and every "skip", are "weaker". */
-export const SHOWN = 15
+export const EVALUATION_LIMIT = 30
+/** How often the lab's run is read while it runs. */
+export const LAB_POLL_MS = 3_000
+/** A lab run still going after this long fails the search as "lab-timeout". */
+export const LAB_TIMEOUT_MS = 20 * 60_000
+/**
+ * A lab run still queued after this long fails the search as "lab-queued": nothing in the lab
+ * picks searches up (its worker is not running).
+ */
+export const LAB_QUEUED_MS = 3 * 60_000
+/**
+ * While the lab's run is polled, this many failed reads in a row (lab-unreachable, lab-failed,
+ * lab-bad-reply) are tolerated; the next one fails the search. A read that answers resets the count.
+ */
+export const LAB_POLL_RETRIES = 5
+/** Read failures worth another poll; lab-auth and lab-not-found will not change by waiting. */
+const TRANSIENT: ReadonlySet<LabErrorCode> = new Set([
+  "lab-unreachable",
+  "lab-failed",
+  "lab-bad-reply",
+])
 
 const RUNNING = ["queued", "searching", "reading", "evaluating"]
 // pg_advisory_xact_lock namespace for one person's searches (others: applications 7303, cv 7419)
 const LOCK_NAMESPACE = 7527
 
 export type SearchCounts = {
-  /** Links the web step proposed, after dedupe */
+  /** Links the lab matched, after dedupe (absent on web searches) */
+  matched?: number
+  /** Links taken from the lab's matches, best first, at most READ_LIMIT */
   found: number
   /** Links the person already has (Offers, applications) or dismissed earlier, and the same posting twice */
   known: number
@@ -49,18 +78,35 @@ export type SearchCounts = {
   notEvaluated: number
   shown: number
   weaker: number
+  /** The lab run's phase and progress (0–100) while it runs, as the lab reports them */
+  labPhase?: string
+  labProgress?: number
 }
 
+/** The part of the lab's client a search uses (src/server/job-search/client.ts). */
+export type SearchLab = Pick<LabClient, "start" | "read">
+
 export type SearchDeps = {
-  run: WebRun
+  lab: SearchLab
+  /** The opaque id the lab knows the person by (requesterId) */
+  requester: (userId: number) => string
   read: (url: string) => Promise<OfferReading>
   llm?: LlmClient | null
   http?: HttpClient
   now: () => Date
+  /** Waits between two reads of the lab's run */
+  sleep: (ms: number) => Promise<void>
 }
 
+/**
+ * Codes for the interface. off: the switch (JOB_SEARCH_URL, JOB_SEARCH_TOKEN) is off. no-roles:
+ * the filters name no role and no skill, which the lab refuses. not-found: not the person's result.
+ * running: the result's search has not finished yet.
+ */
+export type OfferSearchErrorCode = "off" | "no-roles" | "not-found" | "running"
+
 export class OfferSearchError extends Error {
-  constructor(readonly code: "no-cli" | "not-found") {
+  constructor(readonly code: OfferSearchErrorCode) {
     super(code)
     this.name = "OfferSearchError"
   }
@@ -81,6 +127,11 @@ const emptyCounts = (): SearchCounts => ({
 
 const asJson = (value: unknown) => JSON.parse(JSON.stringify(value)) as Prisma.InputJsonValue
 
+/** The lab refuses filters with neither roles nor skills. */
+const searchable = (filters: SearchFilters) => filters.roles.length > 0 || filters.skills.length > 0
+
+const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+
 /** Starts a search for the person, or gives back the one that is still running. */
 export async function startOfferSearch(
   userId: number,
@@ -88,8 +139,13 @@ export async function startOfferSearch(
   locale: CvLanguage,
   deps: Partial<SearchDeps> = {}
 ): Promise<{ searchId: string; started: boolean }> {
-  if (!deps.run && llmProvider() !== "claude-cli") throw new OfferSearchError("no-cli")
+  const config = jobSearchConfig()
+  const lab = deps.lab ?? (config ? createLabClient(config) : null)
+  const requester =
+    deps.requester ?? (config ? (id: number) => requesterId(id, config.token) : null)
+  if (!lab || !requester) throw new OfferSearchError("off")
   const accepted = SearchFilters.parse(filters)
+  if (!searchable(accepted)) throw new OfferSearchError("no-roles")
   const { searchId, started } = await db.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(${LOCK_NAMESPACE}::int, ${userId}::int)`
     const running = await tx.offerSearch.findFirst({
@@ -99,18 +155,20 @@ export async function startOfferSearch(
     })
     if (running) return { searchId: running.id, started: false }
     const created = await tx.offerSearch.create({
-      data: { userId, filters: accepted, counts: asJson(emptyCounts()) },
+      data: { userId, filters: accepted, counts: asJson(emptyCounts()), source: "lab" },
       select: { id: true },
     })
     return { searchId: created.id, started: true }
   })
   if (started) {
     const full: SearchDeps = {
-      run: deps.run ?? runClaudePrompt,
+      lab,
+      requester,
       read: deps.read ?? ((url) => readOffer(url)),
       llm: deps.llm,
       http: deps.http,
       now: deps.now ?? (() => new Date()),
+      sleep: deps.sleep ?? wait,
     }
     // runOfferSearch never rejects; the catch is for an error in the catch itself
     void runOfferSearch(searchId, full, locale).catch(() => undefined)
@@ -197,10 +255,13 @@ async function runSteps(searchId: string, deps: SearchDeps, locale: CvLanguage):
     db.offerSearch.updateMany({ where: { id: searchId }, data: { counts: asJson(counts) } })
   // erased while it runs: it stops before the next link, so no further reads or model runs
   const erased = async () => (await db.offerSearch.count({ where: { id: searchId } })) === 0
+  // the lab's fields of each link, written on its row whatever the row's outcome
+  const labFields = new Map<string, ReturnType<typeof labFieldsOf>>()
   // upsert: a row is written once per link even if a step runs again. A row that cannot be
   // written is that link's failure (false), not the search's
-  const write = (url: string, data: Result): Promise<boolean> =>
-    db.offerSearchResult
+  const write = (url: string, result: Result): Promise<boolean> => {
+    const data = { ...labFields.get(url), ...result }
+    return db.offerSearchResult
       .upsert({
         where: { searchId_url: { searchId, url } },
         create: { searchId, userId, url, ...data },
@@ -208,27 +269,41 @@ async function runSteps(searchId: string, deps: SearchDeps, locale: CvLanguage):
       })
       .then(() => true, noted(searchId, "write"))
       .then((written) => written === true)
+  }
 
-  // 1. the web step: only the filters and today's date go out
-  const web = await findCandidates(filters, { run: deps.run, today: deps.now() })
-  if (!web.ok) {
-    await setStatus("failed", { errorCode: web.code, finishedAt: new Date() })
+  // 1. the lab: only the requester id, the locale and the filters go out
+  if (!searchable(filters)) {
+    await setStatus("failed", { errorCode: "no-roles", finishedAt: new Date() })
     return
   }
-  counts.found = web.urls.length
+  const lab = await labCandidates(searchId, userId, filters, locale, deps, {
+    progress: async (phase, progress) => {
+      counts.labPhase = phase
+      counts.labProgress = progress
+      await saveCounts()
+    },
+    erased,
+  })
+  if (lab === "erased") return
+  if (!lab.ok) {
+    await setStatus("failed", { errorCode: lab.code, finishedAt: new Date() })
+    return
+  }
+  const matches = bestFirst(lab.matches)
+  counts.matched = matches.length
+  const taken = matches.slice(0, READ_LIMIT)
+  for (const match of taken) labFields.set(match.url, labFieldsOf(match))
+  const urls = taken.map((match) => match.url)
+  counts.found = urls.length
 
   // 2. what the person already has or dismissed
   const known = await knownOf(userId)
-  const fresh = web.urls.filter((url) => !known.urls.has(urlKey(url) ?? url))
-  counts.known = web.urls.length - fresh.length
+  const fresh = urls.filter((url) => !known.urls.has(urlKey(url) ?? url))
+  counts.known = urls.length - fresh.length
 
   // 3–4. read each link (one at a time: politeness lives in readOffer), then screen it
   await setStatus("reading")
-  const profile = await db.candidateProfile.findUnique({
-    where: { userId },
-    select: { salaryTarget: true },
-  })
-  const person = personFromFilters(filters, profile?.salaryTarget ?? null)
+  const person = await searchPerson(userId, filters)
   const survivors: { url: string; jobId: string; factsByModel: boolean }[] = []
   const seenJobs = new Set<string>()
   const unread = async (url: string, reason: string) => {
@@ -280,7 +355,7 @@ async function runSteps(searchId: string, deps: SearchDeps, locale: CvLanguage):
     await saveCounts()
   }
 
-  // 5. evaluate the survivors in the order they were found, each row written when it is done
+  // 5. evaluate the survivors in the lab's order, each row written when it is done
   await setStatus("evaluating")
   const evaluated: { url: string; decision: Decision; score: number | null }[] = []
   const evaluateOne = async (survivor: (typeof survivors)[number], index: number) => {
@@ -290,19 +365,16 @@ async function runSteps(searchId: string, deps: SearchDeps, locale: CvLanguage):
       await write(url, { outcome: "not-evaluated", reason: "limit", jobId, factsByModel })
       return
     }
-    const done = await computeEvaluation(userId, jobId, {
-      locale,
-      person,
-      llm: deps.llm,
-      http: deps.http,
-    }).catch(noted(searchId, "evaluate"))
+    const done = await evaluateForSearch(userId, jobId, person, locale, deps).catch(
+      noted(searchId, "evaluate")
+    )
     if (!done) {
       counts.notEvaluated += 1
       await write(url, { outcome: "not-evaluated", reason: "failed", jobId, factsByModel })
       return
     }
-    const { decision, score, result } = done.stored
-    const row: Result = { outcome: "ok", jobId, factsByModel, decision, score, evaluation: result }
+    const { decision, score } = done
+    const row: Result = { outcome: "ok", jobId, factsByModel, ...done }
     // only a written row can be ranked
     if (!(await write(url, row))) {
       counts.notEvaluated += 1
@@ -317,8 +389,8 @@ async function runSteps(searchId: string, deps: SearchDeps, locale: CvLanguage):
     await saveCounts()
   }
 
-  // 6. rank: the best SHOWN of those worth a look are the list; "skip" and the rest are "weaker".
-  // One the person dismissed while the search ran takes no place on the list (read again now)
+  // 6. rank: every evaluated one worth a look is on the list; a "skip" is "weaker". One the
+  // person dismissed while the search ran takes no place on the list (read again now)
   const dismissed = await db.offerSearchResult.findMany({
     where: { searchId, dismissedAt: { not: null } },
     select: { url: true },
@@ -326,7 +398,7 @@ async function runSteps(searchId: string, deps: SearchDeps, locale: CvLanguage):
   const gone = new Set(dismissed.map((row) => row.url))
   let rank = 0
   for (const row of rankResults(evaluated.filter((entry) => !gone.has(entry.url)))) {
-    const shown = row.decision !== "skip" && rank < SHOWN
+    const shown = row.decision !== "skip"
     if (shown) {
       rank += 1
       counts.shown += 1
@@ -337,6 +409,137 @@ async function runSteps(searchId: string, deps: SearchDeps, locale: CvLanguage):
     })
   }
   await setStatus("done", { finishedAt: new Date() })
+}
+
+/** Who a search weighs offers for: its filters, with the profile's pay target (filters have none). */
+export async function searchPerson(
+  userId: number,
+  filters: SearchFilters
+): Promise<ReturnType<typeof personFromFilters>> {
+  const profile = await db.candidateProfile.findUnique({
+    where: { userId },
+    select: { salaryTarget: true },
+  })
+  return personFromFilters(filters, profile?.salaryTarget ?? null)
+}
+
+/**
+ * One offer evaluated as a search evaluates it: against the search's person (searchPerson), not
+ * the profile, and kept only on the result row (computeEvaluation stores nothing). The run uses it
+ * for the first EVALUATION_LIMIT offers, evaluateSearchResult for one more on demand. Throws what
+ * computeEvaluation throws.
+ */
+export async function evaluateForSearch(
+  userId: number,
+  jobId: string,
+  person: ReturnType<typeof personFromFilters>,
+  locale: CvLanguage,
+  deps: Pick<SearchDeps, "llm" | "http">
+): Promise<{ decision: Decision; score: number | null; evaluation: Prisma.InputJsonValue }> {
+  const { stored } = await computeEvaluation(userId, jobId, {
+    locale,
+    person,
+    llm: deps.llm,
+    http: deps.http,
+  })
+  return { decision: stored.decision, score: stored.score, evaluation: stored.result }
+}
+
+type LabFailure = { ok: false; code: LabErrorCode | "lab-timeout" | "lab-queued" }
+type LabOutcome = { ok: true; matches: LabMatch[] } | LabFailure | "erased"
+
+/**
+ * Starts the lab's search and reads its run every LAB_POLL_MS until it ends: its matches once it
+ * succeeded, else a code (the LabError's, "lab-failed" for a failed run, "lab-queued" when it is
+ * still queued after LAB_QUEUED_MS, "lab-timeout" after LAB_TIMEOUT_MS). A read that fails is
+ * tried again up to LAB_POLL_RETRIES times in a row when it may pass (TRANSIENT); lab-auth and
+ * lab-not-found fail at once. "erased" when the search was erased meanwhile: it stops without a
+ * trace. Only the requester id, the locale and the filters leave newrole.it.
+ */
+async function labCandidates(
+  searchId: string,
+  userId: number,
+  filters: SearchFilters,
+  locale: CvLanguage,
+  deps: SearchDeps,
+  on: {
+    progress: (phase: string, progress: number) => Promise<unknown>
+    erased: () => Promise<boolean>
+  }
+): Promise<LabOutcome> {
+  const requester = deps.requester(userId)
+  const failed = (error: unknown): LabOutcome => {
+    if (error instanceof LabError) return { ok: false, code: error.code }
+    throw error
+  }
+  let runId: string
+  try {
+    ;({ runId } = await deps.lab.start(requester, locale, filters))
+  } catch (error) {
+    return failed(error)
+  }
+  await db.offerSearch.updateMany({
+    where: { id: searchId },
+    data: { source: "lab", labRunId: runId },
+  })
+  const startedAt = deps.now().getTime()
+  let failures = 0
+  for (;;) {
+    if (await on.erased()) return "erased"
+    let run: Awaited<ReturnType<SearchLab["read"]>> | null = null
+    try {
+      run = await deps.lab.read(requester, runId)
+      failures = 0
+    } catch (error) {
+      if (!(error instanceof LabError) || !TRANSIENT.has(error.code)) return failed(error)
+      failures += 1
+      if (failures > LAB_POLL_RETRIES) return failed(error)
+    }
+    if (run) {
+      if (run.status === "succeeded") return { ok: true, matches: run.matches }
+      if (run.status === "failed") return { ok: false, code: "lab-failed" }
+      await on.progress(run.phase, run.progress)
+    }
+    const elapsed = deps.now().getTime() - startedAt
+    if (run?.status === "queued" && elapsed >= LAB_QUEUED_MS) {
+      return { ok: false, code: "lab-queued" }
+    }
+    if (elapsed >= LAB_TIMEOUT_MS) return { ok: false, code: "lab-timeout" }
+    await deps.sleep(LAB_POLL_MS)
+  }
+}
+
+/** The lab's matches, best score first (stable), the same posting (urlKey) once. */
+function bestFirst(matches: LabMatch[]): LabMatch[] {
+  const seen = new Set<string>()
+  return [...matches]
+    .sort((a, b) => b.score - a.score)
+    .filter((match) => {
+      const key = urlKey(match.url) ?? match.url
+      if (seen.has(key)) return false
+      seen.add(key)
+      return true
+    })
+}
+
+/** What a result row keeps of the lab's match: numbers, codes and the lab's own fit lines. */
+function labFieldsOf(match: LabMatch) {
+  return {
+    labScore: Math.round(match.score),
+    labBand: match.band,
+    labLines: asJson(match.lines),
+    labReason: match.reason,
+    payListed: match.payListed,
+    labStatus: match.jobStatus,
+    labFirstSeenAt: dateOf(match.firstSeenAt),
+    viaIntermediary: match.viaIntermediary,
+  }
+}
+
+/** An ISO date the lab sent, or null when it does not read as one. */
+function dateOf(value: string): Date | null {
+  const date = new Date(value)
+  return Number.isNaN(date.getTime()) ? null : date
 }
 
 /**

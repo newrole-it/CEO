@@ -1,16 +1,87 @@
 /**
- * Strings for "Znajdź oferty" (/offers/search, src/app/offers/search/OfferSearchScreen.tsx): the
- * filters, the search's progress, its counts and the list of results, plus the button to it on
- * Applications → "Do wysłania" ("app.findOffers"). Keys start with "os.". The codes they translate
- * come from src/server/offer-search (status, errorCode, the screen's and the reads' reasons).
+ * Strings for "Znajdź pracę" (/jobs, src/app/jobs/JobSearchScreen.tsx and ResultsTable.tsx) and
+ * its tab in the main navigation ("nav.jobs"). Two prefixes: "os." for the filters, the search's
+ * progress, its counts, errors and the parts kept from the earlier "Znajdź oferty" screen;
+ * "jobs." for the page, the jobs lab's index and phases, and the results table. The codes they
+ * translate come from src/server/offer-search (status, errorCode, the screen's and the reads'
+ * reasons) and from the jobs lab (counts.labPhase).
  */
 export const searchPl = {
-  "app.findOffers": "Znajdź oferty",
+  "nav.jobs": "Znajdź pracę",
 
-  "os.title": "Znajdź oferty",
-  "os.sub":
-    "Szukamy w sieci ofert pasujących do filtrów poniżej. Do wyszukiwarki trafiają tylko filtry, bez Twojego CV.",
-  "os.back": "Oferty do wysłania",
+  "jobs.title": "Znajdź pracę",
+  "jobs.sub":
+    "Szukamy w indeksie ofert pracy, sprawdzamy, czy każde ogłoszenie jest wciąż otwarte, i oceniamy najlepsze z nich względem Twojego CV i filtrów. Do indeksu trafiają tylko filtry, bez Twojego CV.",
+  "jobs.filters.hide": "Zwiń filtry",
+  "jobs.filters.show": "Pokaż filtry",
+
+  "jobs.index.label": "Indeks ofert",
+  "jobs.index.offers.one": "{n} aktywna oferta w indeksie",
+  "jobs.index.offers.few": "{n} aktywne oferty w indeksie",
+  "jobs.index.offers.many": "{n} aktywnych ofert w indeksie",
+  "jobs.index.companies.one": "{n} firma",
+  "jobs.index.companies.few": "{n} firmy",
+  "jobs.index.companies.many": "{n} firm",
+  "jobs.index.refreshed": "odświeżony {when}",
+  "jobs.index.never": "jeszcze nie odświeżany",
+  "jobs.index.small":
+    "Indeks dopiero się zapełnia. Dlatego każde wyszukiwanie sprawdza też na bieżąco strony z ofertami firm, których w nim jeszcze nie ma. W najbliższych dniach ofert w indeksie będzie przybywać.",
+  "jobs.index.none": "Stan indeksu ofert jest teraz niedostępny.",
+
+  "jobs.phase.queued": "Wyszukiwanie czeka w kolejce indeksu ofert…",
+  "jobs.phase.expanding": "Dobieramy pokrewne nazwy stanowisk…",
+  "jobs.phase.discovering": "Przeszukujemy indeks ofert…",
+  "jobs.phase.topup": "Szukamy firm, których jeszcze nie ma w indeksie…",
+  "jobs.phase.fetching": "Sprawdzamy na bieżąco strony z ofertami firm spoza indeksu…",
+  "jobs.phase.scoring": "Liczymy dopasowanie ofert znalezionych na tych stronach…",
+  "jobs.phase.done": "Indeks skończył szukać. Zaraz sprawdzimy znalezione oferty…",
+
+  "jobs.table": "Oferty pasujące do Twoich filtrów",
+  "jobs.col.score": "Ocena",
+  "jobs.col.role": "Stanowisko",
+  "jobs.col.pay": "Widełki",
+  "jobs.col.place": "Miejsce",
+  "jobs.col.published": "Opublikowano",
+  "jobs.col.fit": "Dopasowanie",
+  "jobs.col.actions": "Działania",
+  "jobs.group.pending.one": "Do oceny: {n} oferta",
+  "jobs.group.pending.few": "Do oceny: {n} oferty",
+  "jobs.group.pending.many": "Do oceny: {n} ofert",
+  "jobs.group.pending.sub":
+    "Pasują do filtrów według indeksu, ale jeszcze nie oceniliśmy ich względem Twojego CV. Oceń te, które Cię interesują.",
+  "jobs.r.labScore": "Wstępna: {n}/100",
+  "jobs.r.labScore.tip":
+    "Wynik z indeksu ofert, liczony tylko z filtrów. Oceń ofertę, żeby zobaczyć, jak pasuje do Twojego CV.",
+  "jobs.r.intermediary": "Pośrednik",
+  "jobs.r.intermediary.tip":
+    "To ogłoszenie publikuje agencja rekrutacyjna albo portal z ofertami w imieniu pracodawcy, którego nie podaje.",
+  "jobs.r.payListed": "oficjalne",
+  "jobs.r.payListed.tip": "Te widełki podaje samo ogłoszenie.",
+  "jobs.r.place": "{place} · {mode}",
+  "jobs.r.firstSeen": "W indeksie od {when}",
+  "jobs.r.fit.ok": "Mocna strona:",
+  "jobs.r.fit.risk": "Ryzyko:",
+  "jobs.r.expand": "Pokaż szczegóły: {title}",
+  "jobs.r.collapse": "Ukryj szczegóły: {title}",
+  "jobs.evaluate": "Oceń",
+  "jobs.evaluate.wait": "Oceniamy teraz inną ofertę. Tę ocenisz, gdy skończymy.",
+  "jobs.evaluate.running": "Wyszukiwanie jeszcze trwa. Tę ofertę ocenisz, gdy się skończy.",
+  "jobs.evaluated.weaker":
+    "Według oceny lepiej odpuścić tę ofertę, więc przenieśliśmy ją do słabszych.",
+  "jobs.err.evaluate": "Nie udało się ocenić tej oferty. Spróbuj ponownie.",
+
+  "jobs.d.role": "Na czym polega rola",
+  "jobs.d.requirements.none": "Wymagań tej oferty jeszcze nie odczytaliśmy.",
+  "jobs.d.strengths": "Dlaczego pasuje",
+  "jobs.d.strengths.none": "Ocena nie wskazała Twoich mocnych stron w tej ofercie.",
+  "jobs.d.risks": "Ryzyka",
+  "jobs.d.notEvaluated":
+    "Tej oferty jeszcze nie oceniliśmy względem Twojego CV. Kliknij „Oceń”, żeby zobaczyć, dlaczego pasuje i jakie ma ryzyka.",
+  "jobs.d.lab": "Dopasowanie według indeksu ofert",
+  "jobs.weaker.caption": "Słabsze oferty",
+  "jobs.unread.summary.one": "Nie udało się sprawdzić: {n} ogłoszenie",
+  "jobs.unread.summary.few": "Nie udało się sprawdzić: {n} ogłoszenia",
+  "jobs.unread.summary.many": "Nie udało się sprawdzić: {n} ogłoszeń",
 
   "os.f.title": "Filtry",
   "os.f.notSet": "Nie ustawiono",
@@ -62,13 +133,10 @@ export const searchPl = {
   "os.saveProfile.hint":
     "Do profilu trafią poziom, wynagrodzenie, tryb pracy, miejsca i gotowość do przeprowadzki.",
   "os.search": "Szukaj",
-  "os.noCli":
-    "Szukanie ofert działa tylko z Claude Code, a ta instalacja go nie używa. Filtry możesz przejrzeć, ale przycisk „Szukaj” pojawi się dopiero po podłączeniu Claude Code.",
-  "os.noCli.link": "Jak podłączyć Claude Code",
 
   "os.status.queued": "Wyszukiwanie zaraz się zacznie…",
-  "os.status.searching": "Szukamy ofert w sieci. To może potrwać kilka minut…",
-  "os.status.reading": "Czytamy strony znalezionych ofert…",
+  "os.status.searching": "Szukamy ofert w indeksie. To może potrwać kilka minut…",
+  "os.status.reading": "Sprawdzamy, czy znalezione ogłoszenia są wciąż otwarte…",
   "os.status.evaluating": "Oceniamy oferty, które pasują do filtrów…",
   "os.status.done": "Ostatnie wyszukiwanie skończyło się {when}.",
   "os.status.failed": "Wyszukiwanie się nie udało.",
@@ -77,8 +145,23 @@ export const searchPl = {
   "os.alreadyRunning":
     "Twoje poprzednie wyszukiwanie jeszcze trwa. Jego wyniki pojawią się poniżej.",
 
-  "os.err.no-cli":
-    "Do szukania ofert potrzebny jest Claude Code, a ta instalacja teraz go nie używa.",
+  "os.err.off": "Szukanie pracy jest w tej instalacji wyłączone.",
+  "os.err.no-roles":
+    "Wpisz co najmniej jedno stanowisko albo jedną umiejętność, żeby zacząć szukać.",
+  "os.err.lab-unreachable": "Indeks ofert nie odpowiada. Spróbuj ponownie za chwilę.",
+  "os.err.lab-auth":
+    "Indeks ofert nie przyjął klucza dostępu. Sprawdź, czy JOB_SEARCH_TOKEN jest taki sam w newrole.it i w indeksie ofert.",
+  "os.err.lab-failed": "Indeks ofert zgłosił błąd podczas wyszukiwania. Spróbuj ponownie.",
+  "os.err.lab-bad-reply": "Nie udało się odczytać odpowiedzi indeksu ofert. Spróbuj ponownie.",
+  "os.err.lab-not-found": "Indeks ofert nie ma już tego wyszukiwania. Zacznij je jeszcze raz.",
+  "os.err.lab-queued":
+    "Indeks ofert od kilku minut nie podjął tego wyszukiwania. Może jest zajęty innym albo nie działa jego worker. Spróbuj za chwilę ponownie albo sprawdź, czy npm run go uruchamia indeks ofert.",
+  "os.err.lab-timeout.one":
+    "Indeks ofert szukał dłużej niż {minutes} minutę, więc przerwaliśmy wyszukiwanie. Spróbuj ponownie albo zawęź filtry.",
+  "os.err.lab-timeout.few":
+    "Indeks ofert szukał dłużej niż {minutes} minuty, więc przerwaliśmy wyszukiwanie. Spróbuj ponownie albo zawęź filtry.",
+  "os.err.lab-timeout.many":
+    "Indeks ofert szukał dłużej niż {minutes} minut, więc przerwaliśmy wyszukiwanie. Spróbuj ponownie albo zawęź filtry.",
   "os.err.web-failed":
     "Wyszukiwanie w sieci nie zadziałało albo trwało za długo. Spróbuj ponownie za chwilę.",
   "os.err.interrupted": "Wyszukiwanie przerwał restart serwera. Zacznij je jeszcze raz.",
@@ -88,6 +171,10 @@ export const searchPl = {
   "os.err.dismiss": "Nie udało się odrzucić tej oferty. Spróbuj ponownie.",
 
   "os.counts.label": "Co znaleźliśmy",
+  "os.counts.matched.one": "{n} pasująca w indeksie",
+  "os.counts.matched.few": "{n} pasujące w indeksie",
+  "os.counts.matched.many": "{n} pasujących w indeksie",
+  "os.counts.matched.tip": "Sprawdzamy najwyżej {limit} najlepiej dopasowanych.",
   "os.counts.found.one": "{n} znaleziona oferta",
   "os.counts.found.few": "{n} znalezione oferty",
   "os.counts.found.many": "{n} znalezionych ofert",
@@ -128,7 +215,7 @@ export const searchPl = {
   "os.counts.notEvaluated.few": "{n} bez oceny",
   "os.counts.notEvaluated.many": "{n} bez oceny",
   "os.counts.notEvaluated.tip":
-    "W jednym wyszukiwaniu oceniamy najwyżej {limit} ofert. Tu liczymy te ponad limit i te, których ocena się nie udała.",
+    "W jednym wyszukiwaniu oceniamy najwyżej {limit} ofert. Tu liczymy te ponad limit i te, których ocena się nie udała. Są w tabeli, w części „Do oceny”.",
   "os.counts.shown.one": "{n} na liście",
   "os.counts.shown.few": "{n} na liście",
   "os.counts.shown.many": "{n} na liście",
@@ -177,12 +264,83 @@ export const searchPl = {
 }
 
 export const searchEn: Record<keyof typeof searchPl, string> = {
-  "app.findOffers": "Find offers",
+  "nav.jobs": "Find work",
 
-  "os.title": "Find offers",
-  "os.sub":
-    "We search the web for offers that match the filters below. Only the filters go to the search engine, never your CV.",
-  "os.back": "Offers to apply to",
+  "jobs.title": "Find work",
+  "jobs.sub":
+    "We search the job index, check that each posting is still open, and evaluate the best of them against your CV and filters. Only the filters go to the index, never your CV.",
+  "jobs.filters.hide": "Hide filters",
+  "jobs.filters.show": "Show filters",
+
+  "jobs.index.label": "Job index",
+  "jobs.index.offers.one": "{n} active offer in the index",
+  "jobs.index.offers.few": "{n} active offers in the index",
+  "jobs.index.offers.many": "{n} active offers in the index",
+  "jobs.index.companies.one": "{n} company",
+  "jobs.index.companies.few": "{n} companies",
+  "jobs.index.companies.many": "{n} companies",
+  "jobs.index.refreshed": "refreshed {when}",
+  "jobs.index.never": "not refreshed yet",
+  "jobs.index.small":
+    "The index is still filling up, so every search also checks the job boards of companies not in it yet. Over the coming days it will hold more offers.",
+  "jobs.index.none": "The job index status is not available right now.",
+
+  "jobs.phase.queued": "The search is waiting in the job index's queue…",
+  "jobs.phase.expanding": "Picking related job titles…",
+  "jobs.phase.discovering": "Searching the job index…",
+  "jobs.phase.topup": "Looking for companies not in the index yet…",
+  "jobs.phase.fetching": "Checking the job boards of companies outside the index…",
+  "jobs.phase.scoring": "Scoring the offers found on those boards…",
+  "jobs.phase.done": "The index has finished searching. Checking the offers it found next…",
+
+  "jobs.table": "Offers that match your filters",
+  "jobs.col.score": "Score",
+  "jobs.col.role": "Role",
+  "jobs.col.pay": "Pay range",
+  "jobs.col.place": "Place",
+  "jobs.col.published": "Published",
+  "jobs.col.fit": "Fit",
+  "jobs.col.actions": "Actions",
+  "jobs.group.pending.one": "To evaluate: {n} offer",
+  "jobs.group.pending.few": "To evaluate: {n} offers",
+  "jobs.group.pending.many": "To evaluate: {n} offers",
+  "jobs.group.pending.sub":
+    "The index says these match your filters, but we haven't evaluated them against your CV yet. Evaluate the ones you're interested in.",
+  "jobs.r.labScore": "Preliminary: {n}/100",
+  "jobs.r.labScore.tip":
+    "The job index's score, from your filters only. Evaluate the offer to see how it fits your CV.",
+  "jobs.r.intermediary": "Intermediary",
+  "jobs.r.intermediary.tip":
+    "A recruitment agency or job platform posts this for an employer it does not name.",
+  "jobs.r.payListed": "official",
+  "jobs.r.payListed.tip": "The posting itself states this pay range.",
+  "jobs.r.place": "{place} · {mode}",
+  "jobs.r.firstSeen": "In the index since {when}",
+  "jobs.r.fit.ok": "Strength:",
+  "jobs.r.fit.risk": "Risk:",
+  "jobs.r.expand": "Show details: {title}",
+  "jobs.r.collapse": "Hide details: {title}",
+  "jobs.evaluate": "Evaluate",
+  "jobs.evaluate.wait":
+    "We're evaluating another offer. You can evaluate this one when we're done.",
+  "jobs.evaluate.running":
+    "The search is still running. You can evaluate this offer once it's done.",
+  "jobs.evaluated.weaker":
+    "The evaluation says it's better to skip this offer, so we moved it to the weaker ones.",
+  "jobs.err.evaluate": "Couldn't evaluate this offer. Try again.",
+
+  "jobs.d.role": "What the role covers",
+  "jobs.d.requirements.none": "We haven't read this offer's requirements yet.",
+  "jobs.d.strengths": "Why it fits",
+  "jobs.d.strengths.none": "The evaluation found none of your strengths in this offer.",
+  "jobs.d.risks": "Risks",
+  "jobs.d.notEvaluated":
+    "We haven't evaluated this offer against your CV yet. Click “Evaluate” to see why it fits and what the risks are.",
+  "jobs.d.lab": "Fit according to the job index",
+  "jobs.weaker.caption": "Weaker offers",
+  "jobs.unread.summary.one": "Could not be checked: {n} posting",
+  "jobs.unread.summary.few": "Could not be checked: {n} postings",
+  "jobs.unread.summary.many": "Could not be checked: {n} postings",
 
   "os.f.title": "Filters",
   "os.f.notSet": "Not set",
@@ -234,13 +392,10 @@ export const searchEn: Record<keyof typeof searchPl, string> = {
   "os.saveProfile.hint":
     "Your profile gets the level, pay, work mode, places and whether you would relocate.",
   "os.search": "Search",
-  "os.noCli":
-    "Finding offers works only with Claude Code, and this installation doesn't use it. You can look through the filters, but the Search button appears only once Claude Code is connected.",
-  "os.noCli.link": "How to connect Claude Code",
 
   "os.status.queued": "The search is about to start…",
-  "os.status.searching": "Searching the web for offers. This can take a few minutes…",
-  "os.status.reading": "Reading the pages of the offers found…",
+  "os.status.searching": "Searching the index for offers. This can take a few minutes…",
+  "os.status.reading": "Checking that the postings found are still open…",
   "os.status.evaluating": "Evaluating the offers that fit your filters…",
   "os.status.done": "The last search finished {when}.",
   "os.status.failed": "The search failed.",
@@ -248,7 +403,22 @@ export const searchEn: Record<keyof typeof searchPl, string> = {
     "You can close this page. The search goes on, and you'll find the results here when you come back.",
   "os.alreadyRunning": "Your previous search is still running. Its results will appear below.",
 
-  "os.err.no-cli": "Finding offers needs Claude Code, and this installation isn't using it now.",
+  "os.err.off": "Finding work is turned off in this installation.",
+  "os.err.no-roles": "Enter at least one role or one skill to start searching.",
+  "os.err.lab-unreachable": "The job index isn't answering. Try again in a moment.",
+  "os.err.lab-auth":
+    "The job index didn't accept the access key. Check that JOB_SEARCH_TOKEN is the same in newrole.it and in the job index.",
+  "os.err.lab-failed": "The job index reported an error while searching. Try again.",
+  "os.err.lab-bad-reply": "Couldn't read the job index's reply. Try again.",
+  "os.err.lab-not-found": "The job index no longer has this search. Start it again.",
+  "os.err.lab-queued":
+    "The job index hasn't started this search in a few minutes. It may be busy with another search, or its worker may not be running. Try again in a moment, or check that npm run go is running the job index.",
+  "os.err.lab-timeout.one":
+    "The job index searched for more than {minutes} minute, so we stopped the search. Try again or narrow the filters.",
+  "os.err.lab-timeout.few":
+    "The job index searched for more than {minutes} minutes, so we stopped the search. Try again or narrow the filters.",
+  "os.err.lab-timeout.many":
+    "The job index searched for more than {minutes} minutes, so we stopped the search. Try again or narrow the filters.",
   "os.err.web-failed": "The web search didn't work or took too long. Try again in a moment.",
   "os.err.interrupted": "A server restart stopped the search. Start it again.",
   "os.err.internal": "Something went wrong on our side. Try again.",
@@ -257,6 +427,10 @@ export const searchEn: Record<keyof typeof searchPl, string> = {
   "os.err.dismiss": "Couldn't dismiss this offer. Try again.",
 
   "os.counts.label": "What we found",
+  "os.counts.matched.one": "{n} match in the index",
+  "os.counts.matched.few": "{n} matches in the index",
+  "os.counts.matched.many": "{n} matches in the index",
+  "os.counts.matched.tip": "We check the {limit} best matches at most.",
   "os.counts.found.one": "{n} offer found",
   "os.counts.found.few": "{n} offers found",
   "os.counts.found.many": "{n} offers found",
@@ -297,7 +471,7 @@ export const searchEn: Record<keyof typeof searchPl, string> = {
   "os.counts.notEvaluated.few": "{n} not evaluated",
   "os.counts.notEvaluated.many": "{n} not evaluated",
   "os.counts.notEvaluated.tip":
-    "One search evaluates at most {limit} offers. This counts the ones over that limit and the ones whose evaluation failed.",
+    "One search evaluates at most {limit} offers. This counts the ones over that limit and the ones whose evaluation failed. They are in the table, under “To evaluate”.",
   "os.counts.shown.one": "{n} on the list",
   "os.counts.shown.few": "{n} on the list",
   "os.counts.shown.many": "{n} on the list",
