@@ -1173,12 +1173,17 @@ model OfferSearch {
   filters    Json
   /// queued | searching | reading | evaluating | done | failed
   status     String    @default("queued")
-  /// Why it failed: no-cli | web-failed | interrupted | internal
+  /// Why it failed: no-roles | lab-unreachable | lab-auth | lab-failed | lab-bad-reply |
+  /// lab-not-found | lab-timeout | interrupted | internal (no-cli, web-failed: older web searches)
   errorCode  String?
   /// Counts by outcome and reason (src/server/offer-search/run.ts SearchCounts)
   counts     Json      @default("{}")
   createdAt  DateTime  @default(now())
   finishedAt DateTime?
+  /// Where the candidates came from: web (the web-search step, before) | lab (the jobs lab's index)
+  source     String    @default("web")
+  /// The jobs lab's run id (POST /api/search), polled until it ends
+  labRunId   String?
 
   results OfferSearchResult[]
 
@@ -1187,28 +1192,43 @@ model OfferSearch {
 
 /// One link a search found, as newrole.it read and evaluated it.
 model OfferSearchResult {
-  id           String      @id @default(cuid())
-  searchId     String
-  search       OfferSearch @relation(fields: [searchId], references: [id], onDelete: Cascade)
-  userId       Int
+  id              String      @id @default(cuid())
+  searchId        String
+  search          OfferSearch @relation(fields: [searchId], references: [id], onDelete: Cascade)
+  userId          Int
   /// Null when the link could not be read into an offer
-  jobId        String?
-  job          Job?        @relation(fields: [jobId], references: [id], onDelete: SetNull)
-  url          String
+  jobId           String?
+  job             Job?        @relation(fields: [jobId], references: [id], onDelete: SetNull)
+  url             String
   /// ok | closed | unreadable | screened-out | not-evaluated | weaker
-  outcome      String
+  outcome         String
   /// A code: pay-below | work-mode | level | excluded-word | too-old | limit | unread reason
-  reason       String?
+  reason          String?
   /// Company and title came from the model's reading of the page (extractJobByModel)
-  factsByModel Boolean     @default(false)
-  decision     String?
-  score        Int?
+  factsByModel    Boolean     @default(false)
+  decision        String?
+  score           Int?
   /// @newrole/cv-core/evaluation OfferEvaluation, weighed against the search's filters
-  evaluation   Json?
-  rank         Int?
-  dismissedAt  DateTime?
-  addedAt      DateTime?
-  createdAt    DateTime    @default(now())
+  evaluation      Json?
+  rank            Int?
+  dismissedAt     DateTime?
+  addedAt         DateTime?
+  createdAt       DateTime    @default(now())
+  /// The jobs lab's match for this link (src/server/job-search/client.ts LabMatch): score, rounded
+  labScore        Int?
+  labBand         String?
+  /// The lab's profile fit lines: [{ kind, text }]
+  labLines        Json?
+  labReason       String?
+  /// The pay is stated by the posting itself, not taken from elsewhere
+  payListed       Boolean?
+  /// The lab's job status when it matched: ACTIVE | POSSIBLY_CLOSED
+  labStatus       String?
+  /// When the lab first saw the posting (LabMatch.firstSeenAt)
+  labFirstSeenAt  DateTime?
+  /// The company is a recruiter or job platform publishing for an employer it does not name
+  /// (the lab's OfferView.viaIntermediary)
+  viaIntermediary Boolean?
 
   @@unique([searchId, url])
   @@index([userId, dismissedAt])

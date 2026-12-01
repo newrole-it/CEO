@@ -5,9 +5,11 @@ import { privacyCopy } from "src/app/i18n/copy-privacy"
 import { getLocale } from "src/app/i18n/server"
 import { invoke } from "src/app/rpc"
 import getCurrentUser from "src/app/users/queries/getCurrentUser"
+import { jobSearchConfig } from "src/server/job-search/client"
 import { llmProvider } from "src/server/llm/client"
+import { EVALUATION_LIMIT, READ_LIMIT } from "src/server/offer-search/run"
 import { operator } from "src/server/operator"
-import { noModelLine, serviceHost, servicePrivacy } from "./service"
+import { controlParagraphs, llmParagraphs, serviceHost, servicePrivacy } from "./service"
 
 export async function generateMetadata() {
   return { title: copy(await getLocale()).privacy }
@@ -20,7 +22,9 @@ export default async function PrivacyPage() {
   const page = privacyCopy[locale]
   // Set on a service run for others: say what is true of this deployment, not of a local install.
   const who = operator()
-  const noModel = who && llmProvider() === "none"
+  const noModel = who != null && llmProvider() === "none"
+  // the jobs lab's switch: without it nothing goes to a job index, and the page says nothing of one
+  const jobSearch = jobSearchConfig() !== null
   return (
     <SiteFrame user={user} locale={locale} width="narrow">
       <article className="prose">
@@ -50,13 +54,22 @@ export default async function PrivacyPage() {
         <h3>{page.emailTitle}</h3>
         <p>{page.email}</p>
         <h3>{page.llmTitle}</h3>
-        <p>{noModel ? noModelLine(locale) : page.llm}</p>
+        {llmParagraphs(locale, {
+          noModel,
+          jobSearch,
+          read: READ_LIMIT,
+          evaluated: EVALUATION_LIMIT,
+        }).map((line) => (
+          <p key={line}>{line}</p>
+        ))}
         <h3>{page.linkedinTitle}</h3>
         <p>{page.linkedin}</p>
         <h3>{page.gmailTitle}</h3>
         <p>{page.gmail}</p>
         <h2>{page.controlTitle}</h2>
-        <p>{page.control}</p>
+        {controlParagraphs(locale, { jobSearch }).map((line) => (
+          <p key={line}>{line}</p>
+        ))}
         <p>
           <Link className="text-link" href="/settings">
             {page.settings}

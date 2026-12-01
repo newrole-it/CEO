@@ -8,22 +8,37 @@ import { createCv } from "../src/server/cv/service"
 import { keepOffer } from "../src/server/offers/service"
 import { filtersFromProfile } from "../src/server/offer-search/filters"
 import {
-  addSearchResult,
-  dismissSearchResult,
+  addSearchResult as addResult,
+  dismissSearchResult as dismissResult,
+  evaluateSearchResult as evaluateResult,
   getOfferSearchView,
+  INDEX_BUDGET_MS,
+  INDEX_TTL_MS,
   startSearchFromForm,
 } from "../src/server/offer-search/service"
 import {
   EVALUATION_LIMIT,
+  LAB_POLL_MS,
+  LAB_POLL_RETRIES,
+  LAB_QUEUED_MS,
+  LAB_TIMEOUT_MS,
   OfferSearchError,
-  SHOWN,
+  READ_LIMIT,
   recoverInterruptedSearches,
   runOfferSearch,
   startOfferSearch,
   type SearchCounts,
   type SearchDeps,
+  type SearchLab,
 } from "../src/server/offer-search/run"
-import type { WebRun } from "../src/server/offer-search/web-step"
+import {
+  LabError,
+  requesterId,
+  type LabErrorCode,
+  type LabMatch,
+  type LabRun,
+  type LabStatus,
+} from "../src/server/job-search/client"
 import type { HttpClient, HttpResponse } from "../src/server/security/safe-fetch"
 import type { SearchFilters } from "../src/shared/offer-search"
 import { parseEvaluation } from "@newrole/cv-core/evaluation"
@@ -31,13 +46,23 @@ import { syntheticCv } from "@newrole/cv-core/fixtures"
 import type { LlmClient } from "@newrole/llm/common"
 
 /**
- * "Find offers" (src/server/offer-search/run.ts): the web step's links are read, screened by
+ * "Find work" (src/server/offer-search/run.ts): the jobs lab's matches are read live, screened by
  * rules, evaluated against the search's filters and ranked, each result written as it is done.
- * Nothing here starts the claude binary, a model or the network: run, read, llm and http are fakes.
+ * Nothing here starts the claude binary, a model or the network: lab, read, llm and http are fakes.
  */
 
 const db = new PrismaClient({ adapter: pgAdapter() })
 const stamp = `offer-search-${Date.now()}`
+
+// Add, Dismiss and Evaluate with the jobs lab's switch on (only-test-db turns it off); the tests of
+// the switch itself call addResult, dismissResult and evaluateResult
+const ON = { enabled: true }
+const addSearchResult = (...[userId, id, locale, extra]: Parameters<typeof addResult>) =>
+  addResult(userId, id, locale, { ...ON, ...extra })
+const dismissSearchResult = (...[userId, id, extra]: Parameters<typeof dismissResult>) =>
+  dismissResult(userId, id, { ...ON, ...extra })
+const evaluateSearchResult = (...[userId, id, locale, extra]: Parameters<typeof evaluateResult>) =>
+  evaluateResult(userId, id, locale, { ...ON, ...extra })
 
 after(async () => {
   await db.user.deleteMany({ where: { email: { contains: stamp } } })
@@ -140,7 +165,13 @@ const matchReply = {
     { id: "r1", status: "met", evidence: "Node.js, PostgreSQL, Kubernetes, API" },
     { id: "r2", status: "met", evidence: "Node.js, PostgreSQL, Kubernetes, API" },
   ],
-  strengths: [],
+  strengths: [
+    {
+      title: "Kubernetes w produkcji",
+      why: "Prowadzi klastry od lat.",
+      evidence: "Node.js, PostgreSQL, Kubernetes, API",
+    },
+  ],
   emphasize: [],
   talkingPoints: [],
 }
@@ -192,8 +223,65 @@ const notFound = async (url: string): Promise<HttpResponse> => {
 }
 const http404: HttpClient = { get: notFound, post: notFound }
 
-const webReply = (urls: string[]): WebRun => {
-  return async () => ({ text: JSON.stringify({ offers: urls.map((url) => ({ url })) }) })
+const TEST_SECRET = "offer-search-test-secret"
+
+/** One lab match as the lab's GET /api/search/:runId gives it; the score falls with the index. */
+function labMatch(url: string, extra: Partial<LabMatch> = {}): LabMatch {
+  return {
+    url,
+    title: "Senior Platform Engineer",
+    company: "Acme",
+    viaIntermediary: false,
+    location: "Polska",
+    workMode: "remote",
+    countries: ["PL"],
+    seniority: "senior",
+    salaryMin: 22000,
+    salaryMax: 27000,
+    salaryCurrency: "PLN",
+    payListed: true,
+    publishedAt: null,
+    firstSeenAt: "2026-11-20T00:00:00.000Z",
+    jobStatus: "ACTIVE",
+    score: 80,
+    band: "strong",
+    reason: "Platform role, remote",
+    lines: [{ kind: "ok", text: "Kubernetes" }],
+    ...extra,
+  }
+}
+
+type FakeLab = SearchLab & { starts: unknown[][]; reads: string[] }
+
+/**
+ * A lab that starts run "run-1" and answers each read with the next of `polls`, then with the
+ * run succeeded and the matches. `fail` makes start throw that LabError.
+ */
+function labOf(
+  found: (string | LabMatch)[],
+  options: { polls?: Partial<LabRun>[]; fail?: LabErrorCode; onRead?: () => Promise<void> } = {}
+): FakeLab {
+  const matches = found.map((entry, index) =>
+    typeof entry === "string" ? labMatch(entry, { score: 90 - index }) : entry
+  )
+  const polls = [...(options.polls ?? [])]
+  const lab: FakeLab = {
+    starts: [],
+    reads: [],
+    async start(...args) {
+      lab.starts.push(args)
+      if (options.fail) throw new LabError(options.fail)
+      return { runId: "run-1", started: true }
+    },
+    async read(requester, runId) {
+      lab.reads.push(`${requester}:${runId}`)
+      await options.onRead?.()
+      const next = polls.shift()
+      if (next) return { status: "running", phase: "index", progress: 0, matches: [], ...next }
+      return { status: "succeeded", phase: "done", progress: 100, matches }
+    },
+  }
+  return lab
 }
 
 const unreadable = (url: string): OfferReading => ({
@@ -205,7 +293,9 @@ const unreadable = (url: string): OfferReading => ({
 
 function deps(overrides: Partial<SearchDeps>): SearchDeps {
   return {
-    run: webReply([]),
+    lab: labOf([]),
+    requester: (userId) => requesterId(userId, TEST_SECRET),
+    sleep: async () => {},
     read: async (url) => unreadable(url),
     llm: fakeLlm(),
     http: http404,
@@ -293,13 +383,45 @@ test("a search reads, screens, evaluates and ranks", async () => {
     [urlD]: unreadable(urlD),
   }
 
+  let progressWhilePolled: unknown
+  const lab = labOf(
+    [
+      labMatch(jobA.originalUrl, {
+        score: 91.6,
+        band: "strong",
+        reason: "Kubernetes and remote",
+        lines: [
+          { kind: "ok", text: "Kubernetes" },
+          { kind: "pay", text: "22–27k PLN" },
+        ],
+        payListed: true,
+        jobStatus: "ACTIVE",
+      }),
+      labMatch(urlB, { score: 70, band: "good", payListed: false, jobStatus: "POSSIBLY_CLOSED" }),
+      labMatch(jobC.originalUrl, { score: 60 }),
+      labMatch(urlD, { score: 50 }),
+    ],
+    {
+      polls: [
+        { phase: "expand", progress: 10 },
+        { phase: "index", progress: 55 },
+      ],
+      onRead: async () => {
+        seen.push(`lab:${await statusOf(search.id)}`)
+        const now = await db.offerSearch.findUniqueOrThrow({ where: { id: search.id } })
+        const counts = now.counts as SearchCounts
+        if (counts.labPhase === "expand")
+          progressWhilePolled = [counts.labPhase, counts.labProgress]
+      },
+    }
+  )
+  const waits: number[] = []
+
   await runOfferSearch(
     search.id,
     deps({
-      run: async (args) => {
-        seen.push(`run:${await statusOf(search.id)}`)
-        return webReply([jobA.originalUrl, urlB, jobC.originalUrl, urlD])(args)
-      },
+      lab,
+      sleep: async (ms) => void waits.push(ms),
       read: async (url) => {
         seen.push(`read:${await statusOf(search.id)}`)
         if (url === urlD) {
@@ -317,7 +439,14 @@ test("a search reads, screens, evaluates and ranks", async () => {
   assert.equal(row.status, "done")
   assert.equal(row.errorCode, null)
   assert.ok(row.finishedAt)
-  assert.deepEqual([...new Set(seen)], ["run:searching", "read:reading", "llm:evaluating"])
+  assert.deepEqual([...new Set(seen)], ["lab:searching", "read:reading", "llm:evaluating"])
+  assert.equal(lab.starts.length, 1)
+  assert.equal(lab.reads.length, 3, "polled until the run succeeded")
+  assert.deepEqual(waits, [LAB_POLL_MS, LAB_POLL_MS], "a wait between two reads of the run")
+  assert.equal(LAB_POLL_MS, 3_000)
+  assert.deepEqual(progressWhilePolled, ["expand", 10], "the lab's phase is on the search")
+  assert.equal(row.source, "lab")
+  assert.equal(row.labRunId, "run-1")
   assert.ok(decisionOfAWhenBStarts, "A's result is written before B is evaluated")
   assert.deepEqual(
     screenedWhenDRead,
@@ -343,6 +472,22 @@ test("a search reads, screens, evaluates and ranks", async () => {
   assert.ok(b.jobId, "the page's reading is stored as an offer")
   const jobB = await db.job.findUniqueOrThrow({ where: { id: b.jobId! } })
   assert.equal(jobB.sourceType, "WEB_SEARCH")
+
+  // the lab's fields, per link, on the rows
+  assert.deepEqual(
+    [a.labScore, a.labBand, a.labReason, a.payListed, a.labStatus],
+    [92, "strong", "Kubernetes and remote", true, "ACTIVE"]
+  )
+  assert.deepEqual(a.labLines, [
+    { kind: "ok", text: "Kubernetes" },
+    { kind: "pay", text: "22–27k PLN" },
+  ])
+  assert.deepEqual(
+    [b.labScore, b.labBand, b.payListed, b.labStatus],
+    [70, "good", false, "POSSIBLY_CLOSED"]
+  )
+  assert.equal(c.labScore, 60, "a screened-out row carries its lab fields too")
+  assert.equal(d.labScore, 50, "an unreadable row carries its lab fields too")
 
   assert.equal(c.outcome, "screened-out")
   assert.equal(c.reason, "pay-below")
@@ -376,7 +521,7 @@ test("a search reads, screens, evaluates and ranks", async () => {
   )
 })
 
-test("past the limits: 20 evaluated, 15 shown, a skip is never shown", async () => {
+test("past the limits: 30 evaluated, every evaluated non-skip ranked, a skip is weaker", async () => {
   const user = await makeUser()
   // found first, so it is evaluated: its text makes the evaluation say "skip"
   const skipped = await makeJob({ descriptionText: `${SKIP_MARKER}. Wymagamy Kubernetes.` })
@@ -389,7 +534,7 @@ test("past the limits: 20 evaluated, 15 shown, a skip is never shown", async () 
   await runOfferSearch(
     search.id,
     deps({
-      run: webReply(jobs.map((job) => job.originalUrl)),
+      lab: labOf(jobs.map((job) => job.originalUrl)),
       read: async (url) => {
         const job = byUrl.get(url)!
         return {
@@ -411,12 +556,13 @@ test("past the limits: 20 evaluated, 15 shown, a skip is never shown", async () 
   const row = await db.offerSearch.findUniqueOrThrow({ where: { id: search.id } })
   assert.equal(row.status, "done")
   const counts = row.counts as SearchCounts
+  assert.equal(EVALUATION_LIMIT, 30)
   assert.equal(counts.found, EVALUATION_LIMIT + 1)
   assert.equal(counts.evaluated, EVALUATION_LIMIT)
   assert.equal(counts.notEvaluated, 1)
-  assert.equal(counts.shown, SHOWN)
-  // 19 that fit, 15 of them shown, and the skip
-  assert.equal(counts.weaker, EVALUATION_LIMIT - 1 - SHOWN + 1)
+  // no cap on the list: the 29 that fit are all ranked, only the skip is weaker
+  assert.equal(counts.shown, EVALUATION_LIMIT - 1)
+  assert.equal(counts.weaker, 1)
 
   const results = await db.offerSearchResult.findMany({ where: { searchId: search.id } })
   const of = (job: { originalUrl: string }) =>
@@ -429,7 +575,7 @@ test("past the limits: 20 evaluated, 15 shown, a skip is never shown", async () 
   const ranked = results.filter((result) => result.rank != null).sort((a, b) => a.rank! - b.rank!)
   assert.deepEqual(
     ranked.map((result) => result.rank),
-    Array.from({ length: SHOWN }, (_, i) => i + 1)
+    Array.from({ length: EVALUATION_LIMIT - 1 }, (_, i) => i + 1)
   )
   assert.equal(ranked[0]?.decision, "apply")
   assert.ok(ranked.every((result) => result.outcome === "ok" && result.decision !== "skip"))
@@ -445,7 +591,7 @@ test("a skip is never ranked, an apply is", async () => {
   await runOfferSearch(
     search.id,
     deps({
-      run: webReply([skipped.originalUrl, fits.originalUrl]),
+      lab: labOf([skipped.originalUrl, fits.originalUrl]),
       read: async (url) => {
         const job = jobs.get(url)!
         return {
@@ -515,7 +661,7 @@ test("a page is stored under the posting's own link, a job board's without its t
 
   await runOfferSearch(
     search.id,
-    deps({ run: webReply([applyPage, board]), read: async (url) => readings[url]! }),
+    deps({ lab: labOf([applyPage, board]), read: async (url) => readings[url]! }),
     "pl"
   )
 
@@ -542,7 +688,7 @@ test("a closed offer is counted and not evaluated", async () => {
   await runOfferSearch(
     search.id,
     deps({
-      run: webReply([job.originalUrl]),
+      lab: labOf([job.originalUrl]),
       read: async (url) => ({
         url,
         outcome: "read",
@@ -561,6 +707,8 @@ test("a closed offer is counted and not evaluated", async () => {
   const [result] = await db.offerSearchResult.findMany({ where: { searchId: search.id } })
   assert.equal(result?.outcome, "closed")
   assert.equal(result?.jobId, job.id)
+  assert.equal(result?.rank, null, "a closed offer is not on the list")
+  assert.equal(result?.labStatus, "ACTIVE", "the lab still listed it; the live read closed it")
   assert.deepEqual(llm.purposes, [])
   const row = await db.offerSearch.findUniqueOrThrow({ where: { id: search.id } })
   assert.equal((row.counts as SearchCounts).closed, 1)
@@ -590,7 +738,7 @@ test("links the person already has or dismissed are skipped", async () => {
     search.id,
     deps({
       // the same postings spelled another way: www., a tracking parameter, a trailing slash
-      run: webReply([
+      lab: labOf([
         kept.originalUrl.replace("https://", "https://www.") + "?utm_source=x",
         `${dismissedUrl}/`,
         fresh,
@@ -610,20 +758,252 @@ test("links the person already has or dismissed are skipped", async () => {
   assert.equal((row.counts as SearchCounts).found, 3)
 })
 
-test("a failed web step fails the search", async () => {
+for (const code of ["lab-unreachable", "lab-auth", "lab-failed", "lab-bad-reply"] as const) {
+  test(`a lab that answers ${code} on start fails the search with that code`, async () => {
+    const user = await makeUser()
+    const search = await newSearch(user.id)
+    const read: string[] = []
+    const lab = labOf([], { fail: code })
+    await runOfferSearch(
+      search.id,
+      deps({ lab, read: async (url) => (read.push(url), unreadable(url)) }),
+      "pl"
+    )
+    const row = await db.offerSearch.findUniqueOrThrow({ where: { id: search.id } })
+    assert.equal(row.status, "failed")
+    assert.equal(row.errorCode, code)
+    assert.ok(row.finishedAt)
+    assert.deepEqual(lab.reads, [])
+    assert.deepEqual(read, [])
+  })
+}
+
+test("a run the lab no longer knows fails the search as lab-not-found", async () => {
   const user = await makeUser()
   const search = await newSearch(user.id)
-  await runOfferSearch(search.id, deps({ run: async () => null }), "pl")
+  const lab = labOf([])
+  lab.read = async () => {
+    throw new LabError("lab-not-found")
+  }
+  await runOfferSearch(search.id, deps({ lab }), "pl")
   const row = await db.offerSearch.findUniqueOrThrow({ where: { id: search.id } })
-  assert.equal(row.status, "failed")
-  assert.equal(row.errorCode, "web-failed")
+  assert.deepEqual([row.status, row.errorCode], ["failed", "lab-not-found"])
   assert.ok(row.finishedAt)
 })
 
-test("an empty web step is a done search with nothing", async () => {
+test("a lab run that fails fails the search as lab-failed", async () => {
   const user = await makeUser()
   const search = await newSearch(user.id)
-  await runOfferSearch(search.id, deps({ run: webReply([]) }), "pl")
+  const lab = labOf([], { polls: [{ status: "failed", phase: "index" }] })
+  await runOfferSearch(search.id, deps({ lab }), "pl")
+  const row = await db.offerSearch.findUniqueOrThrow({ where: { id: search.id } })
+  assert.deepEqual([row.status, row.errorCode], ["failed", "lab-failed"])
+})
+
+test("a lab run still going after 20 minutes fails the search as lab-timeout", async () => {
+  const user = await makeUser()
+  const search = await newSearch(user.id)
+  const lab = labOf([`https://example.com/careers/${stamp}-late`], {
+    polls: Array.from({ length: 1000 }, () => ({ phase: "index", progress: 40 })),
+  })
+  // the clock moves a minute per poll: the run is given up on at 20 minutes, not before
+  let minutes = 0
+  const start = Date.now()
+  const read: string[] = []
+  await runOfferSearch(
+    search.id,
+    deps({
+      lab,
+      now: () => new Date(start + minutes * 60_000),
+      sleep: async () => void (minutes += 1),
+      read: async (url) => (read.push(url), unreadable(url)),
+    }),
+    "pl"
+  )
+  const row = await db.offerSearch.findUniqueOrThrow({ where: { id: search.id } })
+  assert.deepEqual([row.status, row.errorCode], ["failed", "lab-timeout"])
+  assert.equal(LAB_TIMEOUT_MS, 20 * 60_000)
+  assert.equal(lab.reads.length, 21, "read at minute 0 to 20, given up at 20")
+  assert.deepEqual(read, [], "nothing is read from a run that timed out")
+})
+
+test("a lab run still queued after 3 minutes fails the search as lab-queued", async () => {
+  const user = await makeUser()
+  const search = await newSearch(user.id)
+  const lab = labOf([`https://example.com/careers/${stamp}-queued`], {
+    polls: Array.from({ length: 1000 }, () => ({ status: "queued" as const, phase: "queued" })),
+  })
+  // the clock moves a minute per poll: given up on at 3 minutes, not before
+  let minutes = 0
+  const start = Date.now()
+  const read: string[] = []
+  await runOfferSearch(
+    search.id,
+    deps({
+      lab,
+      now: () => new Date(start + minutes * 60_000),
+      sleep: async () => void (minutes += 1),
+      read: async (url) => (read.push(url), unreadable(url)),
+    }),
+    "pl"
+  )
+  const row = await db.offerSearch.findUniqueOrThrow({ where: { id: search.id } })
+  assert.deepEqual([row.status, row.errorCode], ["failed", "lab-queued"])
+  assert.ok(row.finishedAt)
+  assert.equal(LAB_QUEUED_MS, 3 * 60_000)
+  assert.equal(lab.reads.length, 4, "read at minute 0 to 3, given up at 3")
+  assert.deepEqual(read, [])
+})
+
+test("a lab run queued for a while that then runs is not given up on", async () => {
+  const user = await makeUser()
+  const search = await newSearch(user.id)
+  const lab = labOf([], {
+    polls: [
+      { status: "queued", phase: "queued" },
+      { status: "queued", phase: "queued" },
+      { status: "running", phase: "scoring" },
+      { status: "running", phase: "scoring" },
+      { status: "running", phase: "scoring" },
+      { status: "running", phase: "scoring" },
+    ],
+  })
+  let minutes = 0
+  const start = Date.now()
+  await runOfferSearch(
+    search.id,
+    deps({
+      lab,
+      now: () => new Date(start + minutes * 60_000),
+      sleep: async () => void (minutes += 1),
+    }),
+    "pl"
+  )
+  const row = await db.offerSearch.findUniqueOrThrow({ where: { id: search.id } })
+  assert.deepEqual([row.status, row.errorCode], ["done", null])
+})
+
+test("a lab read that fails twice in a row is retried and the search completes", async () => {
+  const user = await makeUser()
+  const job = await makeJob()
+  const search = await newSearch(user.id)
+  const lab = labOf([job.originalUrl])
+  const answer = lab.read
+  const failures: LabErrorCode[] = ["lab-unreachable", "lab-bad-reply"]
+  lab.read = async (...args) => {
+    const failure = failures.shift()
+    if (failure) {
+      lab.reads.push("failed")
+      throw new LabError(failure)
+    }
+    return answer(...args)
+  }
+  await runOfferSearch(search.id, deps({ lab, read: async () => readingOf(job) }), "pl")
+  const row = await db.offerSearch.findUniqueOrThrow({ where: { id: search.id } })
+  assert.deepEqual([row.status, row.errorCode], ["done", null])
+  assert.equal(lab.reads.length, 3)
+  const results = await db.offerSearchResult.findMany({ where: { searchId: search.id } })
+  assert.deepEqual(
+    results.map((result) => [result.jobId, result.outcome]),
+    [[job.id, "ok"]]
+  )
+})
+
+test("lab reads that keep failing fail the search after LAB_POLL_RETRIES; a success resets the count", async () => {
+  assert.equal(LAB_POLL_RETRIES, 5)
+  for (const code of ["lab-unreachable", "lab-failed", "lab-bad-reply"] as const) {
+    const user = await makeUser()
+    const search = await newSearch(user.id)
+    const lab = labOf([])
+    let reads = 0
+    // 5 failures, one answer (still running), then failures for ever: the 6th in a row fails it
+    lab.read = async () => {
+      reads += 1
+      if (reads === LAB_POLL_RETRIES + 1) {
+        return { status: "running", phase: "scoring", progress: 50, matches: [] }
+      }
+      throw new LabError(code)
+    }
+    await runOfferSearch(search.id, deps({ lab }), "pl")
+    const row = await db.offerSearch.findUniqueOrThrow({ where: { id: search.id } })
+    assert.deepEqual([row.status, row.errorCode], ["failed", code], code)
+    assert.equal(reads, 2 * (LAB_POLL_RETRIES + 1), code)
+  }
+})
+
+for (const code of ["lab-auth", "lab-not-found"] as const) {
+  test(`a lab read answering ${code} fails the search at once`, async () => {
+    const user = await makeUser()
+    const search = await newSearch(user.id)
+    const lab = labOf([])
+    let reads = 0
+    lab.read = async () => {
+      reads += 1
+      throw new LabError(code)
+    }
+    await runOfferSearch(search.id, deps({ lab }), "pl")
+    const row = await db.offerSearch.findUniqueOrThrow({ where: { id: search.id } })
+    assert.deepEqual([row.status, row.errorCode], ["failed", code])
+    assert.equal(reads, 1)
+  })
+}
+
+test("a search erased while the lab runs stops quietly", async () => {
+  const user = await makeUser()
+  const search = await newSearch(user.id)
+  const errors: unknown[][] = []
+  const original = console.error
+  console.error = (...args: unknown[]) => void errors.push(args)
+  const lab = labOf([`https://example.com/careers/${stamp}-erased`], {
+    polls: [{ phase: "index" }, { phase: "index" }],
+    onRead: async () => {
+      await db.offerSearch.deleteMany({ where: { id: search.id } })
+    },
+  })
+  const read: string[] = []
+  try {
+    await runOfferSearch(
+      search.id,
+      deps({ lab, read: async (url) => (read.push(url), unreadable(url)) }),
+      "pl"
+    )
+  } finally {
+    console.error = original
+  }
+  assert.equal(lab.reads.length, 1, "no read of the run after the erase")
+  assert.deepEqual(read, [])
+  assert.deepEqual(errors, [])
+  assert.equal(await db.offerSearch.count({ where: { id: search.id } }), 0)
+})
+
+test("the best lab matches are read first, at most READ_LIMIT", async () => {
+  const user = await makeUser()
+  const search = await newSearch(user.id)
+  // given worst first: the run reads them best first
+  const urls = Array.from(
+    { length: READ_LIMIT + 5 },
+    (_, i) => `https://example.com/careers/${stamp}-many-${i}`
+  )
+  const lab = labOf(urls.map((url, i) => labMatch(url, { score: i })))
+  const read: string[] = []
+  await runOfferSearch(
+    search.id,
+    deps({ lab, read: async (url) => (read.push(url), unreadable(url)) }),
+    "pl"
+  )
+  assert.equal(READ_LIMIT, 60)
+  assert.deepEqual(read, urls.slice(5).reverse())
+  const row = await db.offerSearch.findUniqueOrThrow({ where: { id: search.id } })
+  assert.equal(row.status, "done")
+  const counts = row.counts as SearchCounts
+  assert.deepEqual([counts.matched, counts.found], [READ_LIMIT + 5, READ_LIMIT])
+  assert.equal(await db.offerSearchResult.count({ where: { searchId: search.id } }), READ_LIMIT)
+})
+
+test("an empty lab run is a done search with nothing", async () => {
+  const user = await makeUser()
+  const search = await newSearch(user.id)
+  await runOfferSearch(search.id, deps({ lab: labOf([]) }), "pl")
   const row = await db.offerSearch.findUniqueOrThrow({ where: { id: search.id } })
   assert.equal(row.status, "done")
   assert.equal((row.counts as SearchCounts).found, 0)
@@ -666,7 +1046,7 @@ test("a link that throws while read is unreadable, logged without person data", 
     await runOfferSearch(
       search.id,
       deps({
-        run: webReply([`https://example.com/careers/${stamp}-throws`]),
+        lab: labOf([`https://example.com/careers/${stamp}-throws`]),
         read: async () => {
           throw new Error(`cannot read for ${PERSON_NAME}`)
         },
@@ -686,20 +1066,17 @@ test("a link that throws while read is unreadable, logged without person data", 
 
 test("one search at a time", async () => {
   const user = await makeUser()
-  let release: (value: { text: string } | null) => void = () => {}
-  const held = new Promise<{ text: string } | null>((resolve) => (release = resolve))
+  let release: () => void = () => {}
+  const held = new Promise<void>((resolve) => (release = resolve))
   let running = false
-  const first = await startOfferSearch(
-    user.id,
-    FILTERS,
-    "pl",
-    deps({
-      run: () => {
-        running = true
-        return held
-      },
-    })
-  )
+  const lab = labOf([], { fail: "lab-unreachable" })
+  const start = lab.start
+  lab.start = async (...args) => {
+    running = true
+    await held
+    return start(...args)
+  }
+  const first = await startOfferSearch(user.id, FILTERS, "pl", deps({ lab }))
   assert.equal(first.started, true)
   for (let i = 0; i < 200 && !running; i++) await new Promise((r) => setTimeout(r, 10))
   assert.equal(await statusOf(first.searchId), "searching")
@@ -708,28 +1085,73 @@ test("one search at a time", async () => {
   assert.deepEqual(second, { searchId: first.searchId, started: false })
   assert.equal(await db.offerSearch.count({ where: { userId: user.id } }), 1)
 
-  release(null)
+  release()
   const row = await settled(first.searchId)
   assert.equal(row.status, "failed")
-  assert.equal(row.errorCode, "web-failed")
+  assert.equal(row.errorCode, "lab-unreachable")
+  assert.equal(lab.starts.length, 1, "the second start did not reach the lab")
   const stored = await db.offerSearch.findUniqueOrThrow({ where: { id: first.searchId } })
   assert.deepEqual(stored.filters, FILTERS)
 })
 
-test("without Claude Code no search starts", async () => {
-  const user = await makeUser()
-  const provider = process.env.LLM_PROVIDER
-  process.env.LLM_PROVIDER = "none"
+/** Runs `body` with JOB_SEARCH_URL and JOB_SEARCH_TOKEN set to `env` (undefined: unset). */
+async function withSwitch<T>(
+  env: { url?: string; token?: string },
+  body: () => Promise<T>
+): Promise<T> {
+  const saved = { url: process.env.JOB_SEARCH_URL, token: process.env.JOB_SEARCH_TOKEN }
+  const put = (name: string, value: string | undefined) => {
+    if (value === undefined) delete process.env[name]
+    else process.env[name] = value
+  }
+  put("JOB_SEARCH_URL", env.url)
+  put("JOB_SEARCH_TOKEN", env.token)
   try {
-    await assert.rejects(
-      startOfferSearch(user.id, FILTERS, "pl", { read: async (url) => unreadable(url) }),
-      (error: unknown) => error instanceof OfferSearchError && error.code === "no-cli"
-    )
+    return await body()
   } finally {
-    if (provider === undefined) delete process.env.LLM_PROVIDER
-    else process.env.LLM_PROVIDER = provider
+    put("JOB_SEARCH_URL", saved.url)
+    put("JOB_SEARCH_TOKEN", saved.token)
+  }
+}
+
+test("with the switch off no search starts", async () => {
+  const user = await makeUser()
+  for (const env of [{}, { url: "http://127.0.0.1:9" }, { token: "t" }]) {
+    await withSwitch(env, () =>
+      assert.rejects(
+        startOfferSearch(user.id, FILTERS, "pl", { read: async (url) => unreadable(url) }),
+        (error: unknown) => error instanceof OfferSearchError && error.code === "off"
+      )
+    )
   }
   assert.equal(await db.offerSearch.count({ where: { userId: user.id } }), 0)
+})
+
+test("a search with no roles and no skills is refused before the lab", async () => {
+  const user = await makeUser()
+  const lab = labOf([])
+  await assert.rejects(
+    startOfferSearch(user.id, { ...FILTERS, roles: [], skills: [] }, "pl", deps({ lab })),
+    (error: unknown) => error instanceof OfferSearchError && error.code === "no-roles"
+  )
+  assert.deepEqual(lab.starts, [])
+  assert.equal(await db.offerSearch.count({ where: { userId: user.id } }), 0)
+  // roles alone, or skills alone, are enough
+  const roles = await startOfferSearch(user.id, { ...FILTERS, skills: [] }, "pl", deps({ lab }))
+  assert.equal((await settled(roles.searchId)).status, "done")
+  const skills = await startOfferSearch(user.id, { ...FILTERS, roles: [] }, "pl", deps({ lab }))
+  assert.equal((await settled(skills.searchId)).status, "done")
+  assert.equal(lab.starts.length, 2)
+})
+
+test("a stored search with no roles and no skills fails without calling the lab", async () => {
+  const user = await makeUser()
+  const search = await newSearch(user.id, { ...FILTERS, roles: [], skills: [] })
+  const lab = labOf([])
+  await runOfferSearch(search.id, deps({ lab }), "pl")
+  const row = await db.offerSearch.findUniqueOrThrow({ where: { id: search.id } })
+  assert.deepEqual([row.status, row.errorCode], ["failed", "no-roles"])
+  assert.deepEqual(lab.starts, [])
 })
 
 test("recoverInterruptedSearches fails what was running before the boot", async () => {
@@ -765,7 +1187,7 @@ test("recoverInterruptedSearches fails what was running before the boot", async 
   assert.equal(await statusOf(fresh.id), "searching", "a search started after the boot goes on")
   await db.offerSearch.update({ where: { id: fresh.id }, data: { status: "done" } })
 
-  const next = await startOfferSearch(user.id, FILTERS, "pl", deps({ run: webReply([]) }))
+  const next = await startOfferSearch(user.id, FILTERS, "pl", deps({ lab: labOf([]) }))
   assert.equal(next.started, true)
   assert.notEqual(next.searchId, stuck.id)
   assert.equal((await settled(next.searchId)).status, "done")
@@ -786,22 +1208,17 @@ const EDITED: SearchFilters = {
   minPay: { ...FILTERS.minPay, amount: 31000, currency: "EUR" },
 }
 
-test("save to profile without Claude Code writes nothing to the profile", async () => {
+test("save to profile with the switch off writes nothing to the profile", async () => {
   const user = await makeUser()
   const before = await profileFields(user.id)
-  const provider = process.env.LLM_PROVIDER
-  process.env.LLM_PROVIDER = "none"
-  try {
-    await assert.rejects(
+  await withSwitch({}, () =>
+    assert.rejects(
       startSearchFromForm(user.id, { filters: EDITED, saveToProfile: true }, "pl", {
         read: async (url) => unreadable(url),
       }),
-      (error: unknown) => error instanceof OfferSearchError && error.code === "no-cli"
+      (error: unknown) => error instanceof OfferSearchError && error.code === "off"
     )
-  } finally {
-    if (provider === undefined) delete process.env.LLM_PROVIDER
-    else process.env.LLM_PROVIDER = provider
-  }
+  )
   assert.deepEqual(await profileFields(user.id), before)
   assert.equal(await db.offerSearch.count({ where: { userId: user.id } }), 0)
 })
@@ -816,7 +1233,7 @@ test("save to profile while a search runs writes nothing to the profile", async 
     user.id,
     { filters: EDITED, saveToProfile: true },
     "pl",
-    deps({ run: webReply([]) })
+    deps({ lab: labOf([]) })
   )
   assert.deepEqual(result, { searchId: running.id, started: false })
   assert.deepEqual(await profileFields(user.id), before)
@@ -829,7 +1246,7 @@ test("save to profile on a search that starts writes the profile fields", async 
     user.id,
     { filters: EDITED, saveToProfile: true },
     "pl",
-    deps({ run: webReply([]) })
+    deps({ lab: labOf([]) })
   )
   assert.equal(result.started, true)
   assert.deepEqual(await profileFields(user.id), {
@@ -872,7 +1289,7 @@ test("a result row that cannot be written fails that link, not the search", asyn
     await runOfferSearch(
       search.id,
       deps({
-        run: webReply([jobA.originalUrl, jobB.originalUrl]),
+        lab: labOf([jobA.originalUrl, jobB.originalUrl]),
         read: async (url) => readings.get(url)!,
         llm,
       }),
@@ -914,7 +1331,7 @@ test("a result dismissed while the search runs takes no ranking slot", async () 
   await runOfferSearch(
     search.id,
     deps({
-      run: webReply([jobA.originalUrl, jobB.originalUrl]),
+      lab: labOf([jobA.originalUrl, jobB.originalUrl]),
       read: async (url) => readings.get(url)!,
       llm,
     }),
@@ -948,7 +1365,7 @@ for (const erasedAt of ["before the evaluation", "between two reads"] as const) 
       await runOfferSearch(
         search.id,
         deps({
-          run: webReply([jobA.originalUrl, jobB.originalUrl]),
+          lab: labOf([jobA.originalUrl, jobB.originalUrl]),
           read: async (url) => {
             read.push(url)
             if (url === erasingUrl) await db.offerSearch.delete({ where: { id: search.id } })
@@ -973,21 +1390,25 @@ for (const erasedAt of ["before the evaluation", "between two reads"] as const) 
   })
 }
 
-test("the web step gets only the filters", async () => {
+test("the lab gets only the requester id, the locale and the filters", async () => {
   const user = await makeUser()
-  const search = await newSearch(user.id)
-  let sent = ""
-  await runOfferSearch(
-    search.id,
-    deps({
-      run: async (args) => {
-        sent = `${args.prompt}\n${args.system ?? ""}`
-        return { text: '{"offers":[]}' }
-      },
-    }),
-    "pl"
+  const lab = labOf([])
+  const token = `token-${stamp}`
+  // the switch on, the lab injected: the requester id comes from the token, as in production
+  const { searchId } = await withSwitch({ url: "http://127.0.0.1:9", token }, () =>
+    startOfferSearch(user.id, FILTERS, "en", { ...deps({ lab }), requester: undefined })
   )
-  assert.ok(sent.includes("Senior Platform Engineer"), "the filters are there")
+  assert.equal((await settled(searchId)).status, "done")
+  assert.equal(lab.starts.length, 1)
+  const [args] = lab.starts
+  assert.equal(args?.length, 3)
+  const [requester, locale, filters] = args ?? []
+  assert.equal(requester, requesterId(user.id, token))
+  assert.match(String(requester), /^[0-9a-f]{32}$/)
+  assert.equal(locale, "en", "the search's locale")
+  assert.deepEqual(filters, FILTERS)
+  assert.deepEqual(lab.reads, [`${requesterId(user.id, token)}:run-1`])
+  const sent = JSON.stringify(args)
   const cv = syntheticCv(2)
   for (const secret of [
     PERSON_NAME,
@@ -996,8 +1417,9 @@ test("the web step gets only the filters", async () => {
     cv.header.name,
     cv.header.email,
     "Przykładowa Firma",
+    `"${user.id}"`,
   ]) {
-    assert.ok(!sent.includes(secret), `the web step does not get ${secret}`)
+    assert.ok(!sent.includes(secret), `the lab does not get ${secret}`)
   }
 })
 
@@ -1019,7 +1441,7 @@ async function searchedOne(userId: number, filters: SearchFilters = FILTERS) {
   }
   await runOfferSearch(
     search.id,
-    deps({ run: webReply([job.originalUrl]), read: async () => reading }),
+    deps({ lab: labOf([job.originalUrl]), read: async () => reading }),
     "pl"
   )
   const result = await db.offerSearchResult.findFirstOrThrow({ where: { searchId: search.id } })
@@ -1113,7 +1535,7 @@ test("dismissed results are left out of the view", async () => {
   )
   assert.equal(shown.required, 2)
   assert.equal(shown.met, 2)
-  assert.equal(shown.gaps, 0)
+  assert.deepEqual(shown.gaps, [])
   assert.deepEqual(
     [shown.salaryMin, shown.salaryMax, shown.salaryCurrency],
     [22000, 27000, "PLN/month"]
@@ -1166,7 +1588,7 @@ test("the view lists weaker and unreadable ones, and counts the rest", async () 
     view.search?.unreadable.map((r) => r.reason),
     ["partial"]
   )
-  assert.equal(view.search?.shown[0].gaps, 0)
+  assert.deepEqual(view.search?.shown[0].gaps, [])
 })
 
 test("the view proposes the last search's filters", async () => {
@@ -1187,7 +1609,7 @@ test("the view proposes the last search's filters", async () => {
   assert.equal(view.differsFromProfile, true)
   assert.equal(view.profileFilters.minPay.amount, 20000)
   assert.equal(view.search?.id, search.id)
-  assert.equal(typeof view.available, "boolean")
+  assert.equal(view.enabled, false, "the switch is off in flow tests")
 })
 
 test("while a search runs, evaluated results are shown without their rank", async () => {
@@ -1214,4 +1636,400 @@ test("while a search runs, evaluated results are shown without their rank", asyn
       ["consider", null],
     ]
   )
+})
+
+test("the view carries the lab's fields and the evaluation's details for the expanded row", async () => {
+  const user = await makeUser()
+  const job = await makeJob()
+  const search = await newSearch(user.id)
+  const lines = [
+    { kind: "ok", text: "Kubernetes, PostgreSQL" },
+    { kind: "pay", text: "22–27k PLN" },
+  ]
+  await runOfferSearch(
+    search.id,
+    deps({
+      lab: labOf([
+        labMatch(job.originalUrl, {
+          score: 77.4,
+          band: "good",
+          reason: "Platform role, remote",
+          lines,
+          payListed: false,
+          jobStatus: "POSSIBLY_CLOSED",
+          firstSeenAt: "2026-11-21T08:30:00.000Z",
+          viaIntermediary: true,
+        }),
+      ]),
+      read: async (url) => ({
+        url,
+        outcome: "read",
+        facts: {
+          jobId: job.id,
+          company: "Acme",
+          title: job.title,
+          location: null,
+          salaryText: null,
+        },
+        text: OFFER_TEXT,
+      }),
+    }),
+    "pl"
+  )
+  const view = await getOfferSearchView(user.id)
+  const shown = view.search?.shown[0]
+  assert.ok(shown)
+  assert.deepEqual(
+    [shown.labScore, shown.labBand, shown.labReason, shown.payListed, shown.labStatus],
+    [77, "good", "Platform role, remote", false, "POSSIBLY_CLOSED"]
+  )
+  assert.deepEqual(shown.labLines, lines)
+  const stored = await db.offerSearchResult.findFirstOrThrow({ where: { searchId: search.id } })
+  assert.deepEqual(
+    [stored.labFirstSeenAt?.toISOString(), stored.viaIntermediary],
+    ["2026-11-21T08:30:00.000Z", true]
+  )
+  assert.deepEqual(
+    [shown.firstSeenAt?.toISOString(), shown.viaIntermediary],
+    ["2026-11-21T08:30:00.000Z", true]
+  )
+  assert.equal(shown.workplace, "REMOTE")
+  assert.equal(shown.role, "Buduje platformę.")
+  assert.deepEqual(shown.strengths, [
+    {
+      title: "Kubernetes w produkcji",
+      why: "Prowadzi klastry od lat.",
+      evidence: "Node.js, PostgreSQL, Kubernetes, API",
+    },
+  ])
+  assert.deepEqual(shown.gaps, [])
+  assert.deepEqual(shown.requirements, [
+    { text: "Kubernetes w produkcji", importance: "required", status: "met" },
+    { text: "PostgreSQL", importance: "required", status: "met" },
+  ])
+  assert.deepEqual(view.search?.pending, [])
+})
+
+/** A result the search found but did not evaluate (past EVALUATION_LIMIT), with its lab score. */
+async function pendingResult(
+  searchId: string,
+  userId: number,
+  labScore: number | null,
+  job?: { id: string; originalUrl: string }
+) {
+  const offer = job ?? (await makeJob())
+  return db.offerSearchResult.create({
+    data: {
+      searchId,
+      userId,
+      url: offer.originalUrl,
+      jobId: offer.id,
+      outcome: "not-evaluated",
+      reason: "limit",
+      labScore,
+    },
+  })
+}
+
+test("the view lists the results not evaluated yet, best lab score first", async () => {
+  const user = await makeUser()
+  const { search, result } = await searchedOne(user.id)
+  const low = await pendingResult(search.id, user.id, 40)
+  const none = await pendingResult(search.id, user.id, null)
+  const high = await pendingResult(search.id, user.id, 70)
+  const view = await getOfferSearchView(user.id)
+  assert.deepEqual(
+    view.search?.pending.map((row) => row.id),
+    [high.id, low.id, none.id]
+  )
+  assert.deepEqual(
+    view.search?.pending.map((row) => [row.outcome, row.reason, row.decision, row.rank]),
+    [
+      ["not-evaluated", "limit", null, null],
+      ["not-evaluated", "limit", null, null],
+      ["not-evaluated", "limit", null, null],
+    ]
+  )
+  assert.deepEqual(
+    view.search?.shown.map((row) => row.id),
+    [result.id]
+  )
+})
+
+test("the view's index status comes from the lab with the switch on, else it is null", async () => {
+  const user = await makeUser()
+  const status: LabStatus = {
+    activeOffers: 1234,
+    possiblyClosed: 12,
+    companies: 87,
+    boardsIndexed: 80,
+    boardsInCatalog: 120,
+    lastCrawlAt: "2026-11-27T06:00:00.000Z",
+  }
+  let asks = 0
+  const index = async () => {
+    asks += 1
+    return status
+  }
+  const off = await getOfferSearchView(user.id, { index })
+  assert.deepEqual([off.enabled, off.index, asks], [false, null, 0])
+
+  const lab = { url: "http://127.0.0.1:9", token: `token-${stamp}` }
+  const on = await withSwitch(lab, () => getOfferSearchView(user.id, { index }))
+  assert.deepEqual([on.enabled, on.index, asks], [true, status, 1])
+  // asked once a minute per process: the page polls every few seconds
+  const cached = await withSwitch(lab, () => getOfferSearchView(user.id, { index }))
+  assert.deepEqual([cached.index, asks], [status, 1])
+  const later = Date.now() + INDEX_TTL_MS + 1
+  const stale = await withSwitch(lab, () =>
+    getOfferSearchView(user.id, { index, now: () => later })
+  )
+  assert.deepEqual([stale.index, asks], [status, 2])
+
+  for (const failure of [new LabError("lab-unreachable"), new Error("boom")]) {
+    const down = await withSwitch(lab, () =>
+      getOfferSearchView(user.id, {
+        index: async () => {
+          throw failure
+        },
+      })
+    )
+    assert.deepEqual([down.enabled, down.index], [true, null], failure.name)
+  }
+})
+
+test("evaluating a result not evaluated yet weighs it against the search's filters, once", async () => {
+  const user = await makeUser()
+  // the search asks for more than the profile's floor of 20000
+  const { search, result } = await searchedOne(user.id, {
+    ...FILTERS,
+    minPay: { ...FILTERS.minPay, amount: 21000 },
+  })
+  const pending = await pendingResult(search.id, user.id, 50)
+  const before = (await db.offerSearch.findUniqueOrThrow({ where: { id: search.id } }))
+    .counts as SearchCounts
+  await db.offerSearch.update({
+    where: { id: search.id },
+    data: { counts: { ...before, notEvaluated: 1 } },
+  })
+
+  const llm = fakeLlm()
+  const done = await evaluateSearchResult(user.id, pending.id, "pl", { llm, http: http404 })
+  assert.deepEqual(llm.purposes, ["offer-analysis", "cv-match"])
+  assert.equal(done.outcome, "ok")
+  assert.equal(done.decision, "apply")
+  const row = await db.offerSearchResult.findUniqueOrThrow({ where: { id: pending.id } })
+  assert.deepEqual(
+    [row.outcome, row.reason, row.decision, row.score, row.rank, row.labScore],
+    ["ok", null, "apply", done.score, null, 50]
+  )
+  const evaluation = parseEvaluation(row.evaluation)
+  assert.ok(evaluation)
+  const pay = evaluation.dimensions.pay as { expected?: { floor?: number | null } }
+  assert.equal(pay.expected?.floor, 21000, "the search's floor, not the profile's 20000")
+  assert.equal(await db.userOffer.count({ where: { userId: user.id } }), 0, "not added")
+
+  const view = await getOfferSearchView(user.id)
+  assert.deepEqual(
+    view.search?.shown.map((r) => [r.id, r.rank]),
+    [
+      [result.id, 1],
+      [pending.id, null],
+    ]
+  )
+  assert.deepEqual(view.search?.pending, [])
+  const counts = view.search!.counts
+  assert.deepEqual(
+    [counts.evaluated, counts.notEvaluated, counts.shown, counts.weaker],
+    [before.evaluated + 1, 0, before.shown + 1, before.weaker]
+  )
+
+  const again = fakeLlm()
+  const second = await evaluateSearchResult(user.id, pending.id, "pl", {
+    llm: again,
+    http: http404,
+  })
+  assert.deepEqual(second, done)
+  assert.deepEqual(again.purposes, [], "no second model run")
+  const after = (await db.offerSearch.findUniqueOrThrow({ where: { id: search.id } }))
+    .counts as SearchCounts
+  assert.deepEqual(after, counts)
+})
+
+test("a result evaluated on demand as skip is weaker", async () => {
+  const user = await makeUser()
+  const { search } = await searchedOne(user.id)
+  const job = await makeJob({ descriptionText: `${SKIP_MARKER}. Wymagamy Kubernetes.` })
+  const pending = await pendingResult(search.id, user.id, 60, job)
+  const done = await evaluateSearchResult(user.id, pending.id, "pl", {
+    llm: fakeLlm(),
+    http: http404,
+  })
+  assert.deepEqual([done.outcome, done.decision], ["weaker", "skip"])
+  const view = await getOfferSearchView(user.id)
+  const weaker = view.search?.weaker.find((r) => r.id === pending.id)
+  assert.ok(weaker)
+  assert.equal(weaker.rank, null)
+  assert.deepEqual(weaker.gaps, [{ text: "Kubernetes w produkcji", level: "critical" }])
+  assert.deepEqual(weaker.requirements, [
+    { text: "Kubernetes w produkcji", importance: "required", status: "missing" },
+    { text: "PostgreSQL", importance: "required", status: "met" },
+  ])
+  assert.ok(!view.search?.shown.some((r) => r.id === pending.id))
+})
+
+test("only the person's own result not evaluated yet can be evaluated", async () => {
+  const owner = await makeUser()
+  const other = await makeUser()
+  const { search, result } = await searchedOne(owner.id)
+  const pending = await pendingResult(search.id, owner.id, 50)
+  const unreadableRow = await db.offerSearchResult.create({
+    data: {
+      searchId: search.id,
+      userId: owner.id,
+      url: `https://example.com/${stamp}-ev-u`,
+      outcome: "unreadable",
+    },
+  })
+  const dismissed = await pendingResult(search.id, owner.id, 40)
+  await dismissSearchResult(owner.id, dismissed.id)
+  const llm = fakeLlm()
+  const code = async (run: () => Promise<unknown>) =>
+    run().then(
+      () => null,
+      (error: unknown) => (error instanceof OfferSearchError ? error.code : "other")
+    )
+  const evaluate = (userId: number, id: string) =>
+    code(() => evaluateSearchResult(userId, id, "pl", { llm, http: http404 }))
+  assert.equal(await evaluate(other.id, pending.id), "not-found")
+  assert.equal(await evaluate(owner.id, unreadableRow.id), "not-found")
+  assert.equal(await evaluate(owner.id, dismissed.id), "not-found")
+  assert.equal(await evaluate(owner.id, "nope"), "not-found")
+  assert.deepEqual(llm.purposes, [])
+  const row = await db.offerSearchResult.findUniqueOrThrow({ where: { id: pending.id } })
+  assert.equal(row.outcome, "not-evaluated")
+
+  // one the search evaluated already is given back as it is, without a model run
+  const kept = await db.offerSearchResult.findUniqueOrThrow({ where: { id: result.id } })
+  const same = await evaluateSearchResult(owner.id, result.id, "pl", { llm, http: http404 })
+  assert.deepEqual(same, { outcome: "ok", decision: kept.decision, score: kept.score })
+  assert.deepEqual(llm.purposes, [])
+})
+
+test("a lab that does not answer its index status holds the view up for INDEX_BUDGET_MS at most, once a minute", async () => {
+  const user = await makeUser()
+  let asks = 0
+  const index = () => {
+    asks += 1
+    return new Promise<LabStatus>(() => {})
+  }
+  const lab = { url: "http://127.0.0.1:9", token: `token-${stamp}` }
+  const started = Date.now()
+  const first = await withSwitch(lab, () => getOfferSearchView(user.id, { index }))
+  const took = Date.now() - started
+  assert.equal(first.index, null)
+  assert.equal(INDEX_BUDGET_MS, 2_000)
+  assert.ok(took >= INDEX_BUDGET_MS - 50 && took < INDEX_BUDGET_MS + 3_000, `took ${took} ms`)
+  const again = Date.now()
+  const second = await withSwitch(lab, () => getOfferSearchView(user.id, { index }))
+  assert.equal(second.index, null)
+  assert.ok(Date.now() - again < INDEX_BUDGET_MS, "the missing answer is reused too")
+  assert.equal(asks, 1)
+})
+
+test("two evaluations of one result at once move the counts once and agree", async () => {
+  const user = await makeUser()
+  const { search } = await searchedOne(user.id)
+  const pending = await pendingResult(search.id, user.id, 50)
+  const before = (await db.offerSearch.findUniqueOrThrow({ where: { id: search.id } }))
+    .counts as SearchCounts
+  await db.offerSearch.update({
+    where: { id: search.id },
+    data: { counts: { ...before, notEvaluated: 1 } },
+  })
+  const [one, two] = await Promise.all([
+    evaluateSearchResult(user.id, pending.id, "pl", { llm: fakeLlm(), http: http404 }),
+    evaluateSearchResult(user.id, pending.id, "pl", { llm: fakeLlm(), http: http404 }),
+  ])
+  assert.deepEqual(one, two)
+  assert.equal(one.outcome, "ok")
+  const counts = (await db.offerSearch.findUniqueOrThrow({ where: { id: search.id } }))
+    .counts as SearchCounts
+  assert.deepEqual(
+    [counts.evaluated, counts.notEvaluated, counts.shown],
+    [before.evaluated + 1, 0, before.shown + 1]
+  )
+})
+
+test("a result evaluated without a decision is given back as it is", async () => {
+  const user = await makeUser()
+  const { search } = await searchedOne(user.id)
+  const job = await makeJob()
+  const row = await db.offerSearchResult.create({
+    data: {
+      searchId: search.id,
+      userId: user.id,
+      url: job.originalUrl,
+      jobId: job.id,
+      outcome: "ok",
+      decision: null,
+      score: null,
+    },
+  })
+  const llm = fakeLlm()
+  const done = await evaluateSearchResult(user.id, row.id, "pl", { llm, http: http404 })
+  assert.deepEqual(done, { outcome: "ok", decision: null, score: null })
+  assert.deepEqual(llm.purposes, [])
+})
+
+test("with the switch off, add, dismiss and evaluate answer off, with no model run", async () => {
+  const user = await makeUser()
+  const { search, result } = await searchedOne(user.id)
+  const pending = await pendingResult(search.id, user.id, 50)
+  const llm = fakeLlm()
+  const code = async (run: () => Promise<unknown>) =>
+    run().then(
+      () => null,
+      (error: unknown) => (error instanceof OfferSearchError ? error.code : "other")
+    )
+  // off as the flow tests run (no JOB_SEARCH_URL, no JOB_SEARCH_TOKEN), and off when said so
+  for (const extra of [{}, { enabled: false }]) {
+    assert.equal(await code(() => addResult(user.id, result.id, "pl", { llm, ...extra })), "off")
+    assert.equal(await code(() => dismissResult(user.id, result.id, extra)), "off")
+    assert.equal(
+      await code(() => evaluateResult(user.id, pending.id, "pl", { llm, ...extra })),
+      "off"
+    )
+  }
+  assert.deepEqual(llm.purposes, [], "no model run")
+  const rows = await db.offerSearchResult.findMany({
+    where: { id: { in: [result.id, pending.id] } },
+    orderBy: { id: "asc" },
+  })
+  for (const row of rows) assert.deepEqual([row.addedAt, row.dismissedAt], [null, null])
+  assert.equal(rows.find((row) => row.id === pending.id)?.outcome, "not-evaluated", "not evaluated")
+  assert.equal(await db.userOffer.count({ where: { userId: user.id } }), 0)
+})
+
+test("evaluate waits for the search to finish: running is refused, done or failed evaluates", async () => {
+  const user = await makeUser()
+  const { search } = await searchedOne(user.id)
+  const pending = await pendingResult(search.id, user.id, 50)
+  const llm = fakeLlm()
+  for (const status of ["queued", "searching", "reading", "evaluating"]) {
+    await db.offerSearch.update({ where: { id: search.id }, data: { status } })
+    await assert.rejects(
+      evaluateSearchResult(user.id, pending.id, "pl", { llm, http: http404 }),
+      (error: unknown) => error instanceof OfferSearchError && error.code === "running",
+      status
+    )
+  }
+  assert.deepEqual(llm.purposes, [], "no model run while the search runs")
+  const row = await db.offerSearchResult.findUniqueOrThrow({ where: { id: pending.id } })
+  assert.equal(row.outcome, "not-evaluated")
+
+  await db.offerSearch.update({ where: { id: search.id }, data: { status: "failed" } })
+  const done = await evaluateSearchResult(user.id, pending.id, "pl", { llm, http: http404 })
+  assert.equal(done.outcome, "ok")
+  assert.deepEqual(llm.purposes, ["offer-analysis", "cv-match"])
 })

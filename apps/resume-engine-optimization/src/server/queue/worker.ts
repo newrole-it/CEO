@@ -1,15 +1,23 @@
 import { Prisma } from "@prisma/client"
 import db from "db"
-import { APP_TASKS, GMAIL_SYNC, SHEET_SYNC } from "src/server/queue/enqueue"
+import {
+  APP_TASKS,
+  GMAIL_SYNC,
+  LAB_ERASE,
+  LAB_ERASE_MAX_DELAY_MS,
+  SHEET_SYNC,
+} from "src/server/queue/enqueue"
 import { enqueueStaleSheetSyncs, syncSheet } from "src/server/applications/sheet"
 import { maybeSyncCompanyAliases } from "src/server/companies/aliases"
+import { eraseRequesterAtLab } from "src/server/privacy/erase"
 
 /**
- * newrole.it's background work: the Google Sheet mirror of the applications and the company names
- * the extension matches offers by. It runs inside the Next server (startInServer, called from
- * src/instrumentation.ts), not in a process of its own. It claims only APP_TASKS, and claims each
- * task atomically, so a second server or an offer index's worker (@newrole/job-index) can run on
- * the same database without two of them taking one task.
+ * newrole.it's background work: the Google Sheet mirror of the applications, the company names
+ * the extension matches offers by, and the jobs lab erases that could not be done at once. It runs
+ * inside the Next server (startInServer, called from src/instrumentation.ts), not in a process of
+ * its own. It claims only APP_TASKS, and claims each task atomically, so a second server or an
+ * offer index's worker (@newrole/job-index) can run on the same database without two of them
+ * taking one task.
  */
 
 const WORKER_ID = `worker-${process.pid}`
@@ -26,6 +34,16 @@ function payloadField(payload: Prisma.JsonValue, key: string): unknown {
 function payloadNumber(payload: Prisma.JsonValue, key: string): number | null {
   const value = payloadField(payload, key)
   return typeof value === "number" ? value : null
+}
+
+function payloadString(payload: Prisma.JsonValue, key: string): string | null {
+  const value = payloadField(payload, key)
+  return typeof value === "string" && value ? value : null
+}
+
+export type WorkerDeps = {
+  /** A LAB_ERASE's erase at the jobs lab; eraseRequesterAtLab (the switch as it is now) by default */
+  labErase?: (requester: string) => Promise<void>
 }
 
 export async function recoverStaleTasks() {
@@ -73,8 +91,15 @@ export async function claimTask() {
   return db.backgroundTask.findUnique({ where: { id: candidate.id } })
 }
 
+/** The wait before the next try: 2 s doubling per attempt, at most 1 minute (LAB_ERASE: 30) */
+export function retryDelayMs(type: string, attempts: number): number {
+  const cap = type === LAB_ERASE ? LAB_ERASE_MAX_DELAY_MS : 60_000
+  return Math.min(cap, 2000 * 2 ** attempts)
+}
+
 async function recordFailure(
   taskId: string,
+  type: string,
   attempts: number,
   maxAttempts: number,
   message: string
@@ -84,9 +109,11 @@ async function recordFailure(
       where: { id: taskId },
       data: { status: "DEAD", lastError: message.slice(0, 400), finishedAt: new Date() },
     })
+    // A LAB_ERASE's message is an error code. Nothing else: no requester id, token or user id.
+    if (type === LAB_ERASE) console.error(`Background task ${type} is dead: ${message}`)
     return
   }
-  const delay = Math.min(60_000, 2000 * 2 ** attempts)
+  const delay = retryDelayMs(type, attempts)
   await db.backgroundTask.update({
     where: { id: taskId },
     data: {
@@ -99,7 +126,10 @@ async function recordFailure(
   })
 }
 
-export async function workOnce(signal?: { stopped: boolean }): Promise<boolean> {
+export async function workOnce(
+  signal?: { stopped: boolean },
+  deps: WorkerDeps = {}
+): Promise<boolean> {
   let task: Awaited<ReturnType<typeof claimTask>>
   try {
     task = await claimTask()
@@ -128,6 +158,15 @@ export async function workOnce(signal?: { stopped: boolean }): Promise<boolean> 
       if (!userId) throw new Error("Task is missing userId")
       const result = await syncSheet(userId)
       if (result.status === "failed") throw new Error(result.message)
+    } else if (task.type === LAB_ERASE) {
+      // the requester id only; a failure is kept as the error's name (a LabError's code)
+      const requester = payloadString(task.payload, "requester")
+      if (!requester) throw new Error("Task is missing requester")
+      try {
+        await (deps.labErase ?? eraseRequesterAtLab)(requester)
+      } catch (error) {
+        throw new Error(error instanceof Error ? error.name : "lab-erase-failed")
+      }
     } else if (task.type === GMAIL_SYNC) {
       // The mailbox is no longer searched: a message is used only when the person picks it in the
       // extension. A task queued before that change finishes without doing anything.
@@ -144,6 +183,7 @@ export async function workOnce(signal?: { stopped: boolean }): Promise<boolean> 
       const failed = await db.backgroundTask.findUnique({ where: { id: task.id } })
       await recordFailure(
         task.id,
+        task.type,
         failed?.attempts ?? task.attempts,
         failed?.maxAttempts ?? task.maxAttempts,
         message
@@ -218,7 +258,7 @@ export function startInServer() {
   // Ahead of the handlers that exit the process: Next's own.
   process.prependListener("SIGINT", () => stop("SIGINT"))
   process.prependListener("SIGTERM", () => stop("SIGTERM"))
-  console.log("newrole.it background work started: Google Sheet syncs, company names")
+  console.log("newrole.it background work started: Google Sheet syncs, company names, lab erases")
   void workerLoop(signal).catch((error) =>
     console.error("newrole.it background work stopped", error)
   )
