@@ -57,12 +57,14 @@
     "prettier": "3.10.1",
     "prettier-plugin-prisma": "5.0.0",
     "pretty-quick": "4.2.2",
+    "prisma": "7.10.1",
     "typescript": "5.9.3",
     "vite": "8.4.0"
   },
   "overrides": {
     "@typescript-eslint/typescript-estree": {
       "minimatch": "11.0.8"
-    }
+    },
+    "effect": "3.22.6"
   }
 }

@@ -71,9 +71,12 @@ Run the same checks before you open a pull request.
 
 ## Dependency overrides
 
-`overrides` in the root `package.json` replaces a version a dependency asks for when that version has a security advisory. There is one: `@typescript-eslint/typescript-estree` (through `eslint-config-next`) asks for `minimatch` `^10.2.2`, and npm resolves that to a version `npm audit` reports, so the override pins `minimatch` 11.0.8. Remove it once typescript-eslint asks for a patched version.
+`overrides` in the root `package.json` replaces a version a dependency asks for when that version has a security advisory. There are two:
 
-npm applies `overrides` only to packages it reaches from the root `package.json`, not to those reached only through a workspace.
+- `@typescript-eslint/typescript-estree` (through `eslint-config-next`) asks for `minimatch` `^10.2.2`, and npm resolves that to a version `npm audit` reports, so the override pins `minimatch` 11.0.8. Remove it once typescript-eslint asks for a patched version.
+- `@prisma/config` 7.10.1 (through `prisma`) pins `effect` 3.20.0, which has a ReDoS advisory fixed in 3.22.1, so the override pins `effect` 3.22.6. Remove it once a Prisma release asks for a patched `effect`.
+
+npm applies `overrides` only to packages it reaches from the root `package.json`, not to those reached only through a workspace. That is why `prisma` is also a root devDependency, at the version `apps/resume-engine-optimization` declares: keep the two the same.
 
 After you change `overrides`, check the result with `npm audit` and `npm ls <package>`: npm keeps a version that is already in `package-lock.json`.
 
