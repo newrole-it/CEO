@@ -2,14 +2,21 @@ import { Prisma } from "@prisma/client"
 import db from "db"
 import {
   APP_TASKS,
+  CV_TAILOR,
   GMAIL_SYNC,
   LAB_ERASE,
   LAB_ERASE_MAX_DELAY_MS,
+  MAIN_TASKS,
   SHEET_SYNC,
+  TAILOR_SLOTS,
 } from "src/server/queue/enqueue"
 import { enqueueStaleSheetSyncs, syncSheet } from "src/server/applications/sheet"
 import { maybeSyncCompanyAliases } from "src/server/companies/aliases"
 import { eraseRequesterAtLab } from "src/server/privacy/erase"
+import { TaskDeferred, handlerFor } from "src/server/queue/handlers"
+
+export { TaskDeferred, registerTaskHandler } from "src/server/queue/handlers"
+export type { TaskHandler } from "src/server/queue/handlers"
 
 /**
  * newrole.it's background work: the Google Sheet mirror of the applications, the company names
@@ -24,7 +31,8 @@ const WORKER_ID = `worker-${process.pid}`
 const STALE_MS = 20 * 60 * 1000
 const HEARTBEAT_MS = 30_000
 
-let activeTaskId: string | null = null
+/** The tasks this process is running now: one per loop at most. */
+const inFlight = new Set<string>()
 
 function payloadField(payload: Prisma.JsonValue, key: string): unknown {
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) return null
@@ -62,8 +70,11 @@ export async function recoverStaleTasks() {
   }
 }
 
-export async function requeueInFlight(taskId: string | null) {
-  if (!taskId) return
+export async function requeueInFlight() {
+  for (const taskId of [...inFlight]) await requeueTask(taskId)
+}
+
+async function requeueTask(taskId: string) {
   const task = await db.backgroundTask.findUnique({ where: { id: taskId } })
   if (!task || task.status !== "RUNNING") return
   await db.backgroundTask.update({
@@ -72,9 +83,9 @@ export async function requeueInFlight(taskId: string | null) {
   })
 }
 
-export async function claimTask() {
+export async function claimTask(types: readonly string[]) {
   const candidate = await db.backgroundTask.findFirst({
-    where: { status: "PENDING", type: { in: [...APP_TASKS] }, runAt: { lte: new Date() } },
+    where: { status: "PENDING", type: { in: [...types] }, runAt: { lte: new Date() } },
     orderBy: { runAt: "asc" },
   })
   if (!candidate) return null
@@ -128,17 +139,18 @@ async function recordFailure(
 
 export async function workOnce(
   signal?: { stopped: boolean },
-  deps: WorkerDeps = {}
+  deps: WorkerDeps = {},
+  types: readonly string[] = MAIN_TASKS
 ): Promise<boolean> {
   let task: Awaited<ReturnType<typeof claimTask>>
   try {
-    task = await claimTask()
+    task = await claimTask(types)
   } catch (error) {
     console.error("Claim failed", error)
     throw error
   }
   if (!task) return false
-  activeTaskId = task.id
+  inFlight.add(task.id)
   const heartbeat = setInterval(() => {
     void db.backgroundTask
       .updateMany({
@@ -150,7 +162,7 @@ export async function workOnce(
   heartbeat.unref()
   try {
     if (signal?.stopped) {
-      await requeueInFlight(task.id)
+      await requeueTask(task.id)
       return true
     }
     if (task.type === SHEET_SYNC) {
@@ -171,13 +183,34 @@ export async function workOnce(
       // The mailbox is no longer searched: a message is used only when the person picks it in the
       // extension. A task queued before that change finishes without doing anything.
     } else {
-      throw new Error(`Unknown task type ${task.type}`)
+      const handler = handlerFor(task.type)
+      if (!handler) throw new Error(`Unknown task type ${task.type}`)
+      await handler(task.payload, { id: task.id })
     }
     await db.backgroundTask.update({
       where: { id: task.id },
       data: { status: "SUCCEEDED", finishedAt: new Date(), lastError: null },
     })
   } catch (error) {
+    if (error instanceof TaskDeferred) {
+      try {
+        // a deferral is not a try: give back the one claimTask took
+        await db.backgroundTask.update({
+          where: { id: task.id },
+          data: {
+            status: "PENDING",
+            attempts: { decrement: 1 },
+            runAt: error.until,
+            lastError: "deferred",
+            lockedAt: null,
+            lockedBy: null,
+          },
+        })
+      } catch (writeError) {
+        console.error("Could not defer task", writeError)
+      }
+      return true
+    }
     const message = error instanceof Error ? error.message : "Task failed"
     try {
       const failed = await db.backgroundTask.findUnique({ where: { id: task.id } })
@@ -193,25 +226,29 @@ export async function workOnce(
     }
   } finally {
     clearInterval(heartbeat)
-    if (activeTaskId === task.id) activeTaskId = null
+    inFlight.delete(task.id)
   }
   return true
 }
 
-export async function workerLoop(signal?: { stopped: boolean }) {
+export async function workerLoop(
+  signal?: { stopped: boolean },
+  types: readonly string[] = MAIN_TASKS
+) {
+  const mainLoop = types.includes(SHEET_SYNC)
   let backoff = 1000
   let lastRecover = 0
   while (!signal?.stopped) {
     try {
       if (Date.now() - lastRecover > 60_000) {
         await recoverStaleTasks()
-        // Edits made in the sheet come in on this beat too.
-        await enqueueStaleSheetSyncs()
+        // Edits made in the sheet come in on this beat too (not from a CV_TAILOR-only loop).
+        if (mainLoop) await enqueueStaleSheetSyncs()
         lastRecover = Date.now()
       }
       // The company names the extension tells offers apart by; a no-op until a refresh is due.
-      await maybeSyncCompanyAliases()
-      const did = await workOnce(signal)
+      if (mainLoop) await maybeSyncCompanyAliases()
+      const did = await workOnce(signal, {}, types)
       backoff = 1000
       if (!did && !signal?.stopped) await sleep(5000)
     } catch (error) {
@@ -221,7 +258,7 @@ export async function workerLoop(signal?: { stopped: boolean }) {
     }
   }
   try {
-    await requeueInFlight(activeTaskId)
+    await requeueInFlight()
   } catch (error) {
     console.error("Could not requeue in-flight work", error)
   }
@@ -251,7 +288,7 @@ export function startInServer() {
     // kills its server 100 ms after the signal. In next dev, Ctrl+C exits in this same tick
     // (below), before the write lands. A task that still finishes stays done; one left RUNNING
     // by a process that died first is recovered by recoverStaleTasks after STALE_MS.
-    void requeueInFlight(activeTaskId).catch((error) =>
+    void requeueInFlight().catch((error) =>
       console.error("Could not requeue in-flight work", error)
     )
   }
@@ -262,4 +299,12 @@ export function startInServer() {
   void workerLoop(signal).catch((error) =>
     console.error("newrole.it background work stopped", error)
   )
+  // CV tailoring has loops of its own, unless `npm run worker` does it in another process.
+  if (process.env.TAILOR_WORKER !== "external") {
+    for (let slot = 0; slot < TAILOR_SLOTS; slot++) {
+      void workerLoop(signal, [CV_TAILOR]).catch((error) =>
+        console.error("newrole.it CV tailoring stopped", error)
+      )
+    }
+  }
 }
