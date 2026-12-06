@@ -213,3 +213,28 @@ describe("copy", () => {
     }
   })
 })
+
+describe("theprotocol adapter", () => {
+  const LIST = "https://theprotocol.it/filtry/backend;sp"
+  const page = readFileSync(join(__dirname, "fixtures", "theprotocol-list.html"), "utf8")
+
+  it("finds the cards, with the address stripped of its query", () => {
+    document.body.innerHTML = page.slice(page.indexOf("<body"), page.indexOf("</body>"))
+    const found = adapterFor(new URL(LIST))
+    expect(found?.id).toBe("theprotocol")
+    const cards = found!.cards(document)
+    // 53 links in the saved page, 50 different offers
+    expect(cards).toHaveLength(50)
+    for (const card of cards) {
+      expect(card.url).toMatch(
+        /^https:\/\/theprotocol\.it\/szczegoly\/praca\/[^/?#]+,oferta,[0-9a-f-]{36}$/
+      )
+      expect(card.title).toBeTruthy()
+    }
+    expect(new Set(cards.map((card) => card.url)).size).toBe(cards.length)
+  })
+
+  it("does not take other hosts", () => {
+    expect(adapterFor(new URL("https://example.com/filtry/x"))).toBeNull()
+  })
+})

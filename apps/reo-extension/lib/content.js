@@ -271,7 +271,7 @@ export function startContent() {
         return { ok: false, error: result.error }
       }
       const summary = await applyValues(collection, result.data)
-      say(summaryText(summary, result.data.applied))
+      say(summaryText(summary, result.data.applied, result.data.cv?.offer))
       showDrafts(summary.drafts)
       if (result.data.job) {
         state.job = { company: result.data.job.company, title: result.data.job.title }
@@ -354,7 +354,7 @@ export function startContent() {
     return summary
   }
 
-  function summaryText(summary, applied) {
+  function summaryText(summary, applied, cvOffer) {
     const known = summary.profile + summary.answers + summary.cv
     // Each part is a sentence of its own, so no language has to fit another's word order.
     const parts = [t("fill.sum.filled", { n: known })]
@@ -363,6 +363,8 @@ export function startContent() {
     if (summary.skipped) parts.push(t("fill.sum.skipped", { n: summary.skipped }))
     parts.push(t("fill.sum.check"))
     if (summary.cvError) parts.push(summary.cvError)
+    // Which offer's CV went in, so the person sees the file is the one written for it.
+    if (summary.cv && cvOffer) parts.push(t("fill.sum.cvOffer", cvOffer))
     if (applied) {
       parts.push(t("fill.sum.applied", { date: formatDate(applied.appliedAt, locale) }))
     }

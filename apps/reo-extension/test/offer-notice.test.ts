@@ -620,6 +620,32 @@ describe('"Dopasuj CV" in the panel', () => {
     expect(asks[asks.length - 1]).toMatchObject({ jobId: "j1" })
   })
 
+  describe("which listed offer the tab shows", () => {
+    const applyFroms = (seen: Message[]) => seen.filter((message) => message.type === "applyFrom")
+    afterEach(() => vi.unstubAllGlobals())
+
+    it("tells the background the offer's id when the app knows it as the person's", async () => {
+      const seen: Message[] = []
+      await load(fitting([{ offer: OFFER, cv: null, run: null }], seen))
+      expect(applyFroms(seen)).toEqual([{ type: "applyFrom", jobId: "j1" }])
+    })
+
+    it("clears the hint on a board offer the person does not keep", async () => {
+      vi.stubGlobal("location", new URL("https://justjoin.it/job-offer/acme-java"))
+      setPage("Java Developer - Acme", posting("Acme", "Java Developer"))
+      const seen: Message[] = []
+      await load(fitting([{ offer: null, cv: null, run: null }], seen))
+      expect(applyFroms(seen)).toEqual([{ type: "applyFrom", jobId: null }])
+    })
+
+    it("leaves the hint alone on a page that is no list board", async () => {
+      setPage("Java Developer - Acme", posting("Acme", "Java Developer"))
+      const seen: Message[] = []
+      await load(fitting([{ offer: null, cv: null, run: null }], seen))
+      expect(applyFroms(seen)).toEqual([])
+    })
+  })
+
   it("sends a page it cannot read to the app, to be checked there", async () => {
     setPage("Java Developer - Acme", posting("Acme", "Java Developer"))
     await load(

@@ -341,6 +341,46 @@ describe("lib/content.js", () => {
     expect(added[0].type).toBe("application/pdf")
   })
 
+  it("says which offer the attached CV was written for", async () => {
+    const added: File[] = []
+    ;(globalThis as unknown as { DataTransfer: unknown }).DataTransfer = class {
+      files = added
+      items = { add: (file: File) => added.push(file) }
+    }
+    Object.defineProperty(document.getElementById("resume"), "files", {
+      configurable: true,
+      writable: true,
+      value: null,
+    })
+    stubChrome((message) => {
+      if (message.type === "config") return connected()
+      if (message.type === "takeToast") return { ok: true, data: null }
+      if (message.type === "cv")
+        return {
+          ok: true,
+          data: { base64: btoa("%PDF-1.7"), name: "CV.pdf", type: "application/pdf" },
+        }
+      if (message.type === "fill") {
+        return {
+          ok: true,
+          data: {
+            values: [{ key: "resume", value: "CV PL", kind: "resume", source: "cv" }],
+            job: null,
+            applied: null,
+            cv: { id: "c1", title: "CV", offer: { company: "Acme", title: "Staff Engineer" } },
+          },
+        }
+      }
+      return { ok: false }
+    })
+    vi.spyOn(navigator, "language", "get").mockReturnValue("en-GB")
+    await loadContent()
+    panelButton("Fill from newrole.it").click()
+    await flush()
+    expect(added).toHaveLength(1)
+    expect(panelText()).toContain("Attached the CV written for this offer: Acme · Staff Engineer.")
+  })
+
   describe("the cover letter", () => {
     /** The letter is asked for every 2 s; one round is enough here. */
     async function afterFirstPoll() {
@@ -1073,6 +1113,7 @@ describe("lib/background.js", () => {
     ) => unknown = () => undefined
     const event = () => ({ addListener: vi.fn() })
     const set = vi.fn(async (update: Record<string, unknown>) => Object.assign(stored, update))
+    const session: Record<string, unknown> = {}
     const chrome = {
       runtime: {
         id: ID,
@@ -1088,10 +1129,17 @@ describe("lib/background.js", () => {
           set,
           remove: vi.fn(async (key: string) => delete stored[key]),
         },
+        session: {
+          get: async (key: string) => (key in session ? { [key]: session[key] } : {}),
+          set: async (update: Record<string, unknown>) => void Object.assign(session, update),
+          remove: async (key: string) => void delete session[key],
+        },
       },
       tabs: {
         onUpdated: event(),
         onActivated: event(),
+        onCreated: event(),
+        onRemoved: event(),
         get: vi.fn(),
         create: vi.fn(async () => undefined),
         sendMessage: vi.fn(async () => ({ ok: true })),
@@ -1121,7 +1169,7 @@ describe("lib/background.js", () => {
       chrome.runtime.onInstalled.addListener.mock.calls[0][0]({ reason })
       await flush()
     }
-    return { call, stored, set, chrome, installed }
+    return { call, stored, set, chrome, installed, session }
   }
 
   const fetchMock = vi.fn()
@@ -1489,6 +1537,83 @@ describe("lib/background.js", () => {
     })
     expect(await call({ type: "clearToken" })).toEqual({ ok: true })
     expect(stored.token).toBeUndefined()
+  })
+
+  describe("the offer a tab came from", () => {
+    const LIST = { rows: [{ jobId: "j1" }] }
+    const tab = (id: number) => ({ id: ID, tab: { id }, url: "https://justjoin.it/x" })
+
+    function api() {
+      fetchMock.mockImplementation(async (url: string) => {
+        if (url.endsWith("/api/ext/apply-list")) return new Response(JSON.stringify(LIST))
+        return new Response(JSON.stringify({ values: [] }))
+      })
+    }
+    const fillBody = async (
+      call: Awaited<ReturnType<typeof loadBackground>>["call"],
+      id: number
+    ) => {
+      fetchMock.mockClear()
+      await call({ type: "fill", page: { url: "https://x.co/a" }, fields: [] }, tab(id))
+      const sent = fetchMock.mock.calls.find((c) => String(c[0]).endsWith("/api/ext/fill"))!
+      return JSON.parse(sent[1].body)
+    }
+    const opened = (
+      chrome: Awaited<ReturnType<typeof loadBackground>>["chrome"],
+      tabInfo: object
+    ) => chrome.tabs.onCreated.addListener.mock.calls[0][0](tabInfo)
+
+    it("hands the hint to a tab the offer's tab opened, and sends it with the fill", async () => {
+      api()
+      const { call, chrome } = await loadBackground()
+      expect(await call({ type: "applyFrom", jobId: "j1" }, tab(1))).toMatchObject({ ok: true })
+      await opened(chrome, { id: 2, openerTabId: 1 })
+      await flush()
+      expect((await fillBody(call, 2)).jobHint).toBe("j1")
+      expect((await fillBody(call, 1)).jobHint).toBe("j1")
+    })
+
+    it("sends no hint to a tab with no opener, or for an offer not on the list", async () => {
+      api()
+      const { call, chrome } = await loadBackground()
+      await call({ type: "applyFrom", jobId: "other" }, tab(1))
+      await opened(chrome, { id: 2, openerTabId: 1 })
+      await opened(chrome, { id: 3 })
+      await flush()
+      for (const id of [1, 2, 3]) expect(await fillBody(call, id)).not.toHaveProperty("jobHint")
+    })
+
+    it("drops a hint older than 2 hours", async () => {
+      api()
+      const { call, chrome, session } = await loadBackground()
+      const now = Date.now()
+      await call({ type: "applyFrom", jobId: "j1" }, tab(1))
+      await opened(chrome, { id: 2, openerTabId: 1 })
+      await flush()
+      const later = vi.spyOn(Date, "now").mockReturnValue(now + 2 * 3600_000 + 1000)
+      expect(await fillBody(call, 2)).not.toHaveProperty("jobHint")
+      expect(session["hint:2"]).toBeUndefined()
+      later.mockRestore()
+    })
+
+    it("forgets the hint when the tab closes, and when the tab shows an offer not on the list", async () => {
+      api()
+      const { call, chrome } = await loadBackground()
+      await call({ type: "applyFrom", jobId: "j1" }, tab(1))
+      await opened(chrome, { id: 2, openerTabId: 1 })
+      await flush()
+      chrome.tabs.onRemoved.addListener.mock.calls[0][0](2)
+      await flush()
+      expect(await fillBody(call, 2)).not.toHaveProperty("jobHint")
+      await call({ type: "applyFrom", jobId: null }, tab(1))
+      expect(await fillBody(call, 1)).not.toHaveProperty("jobHint")
+    })
+
+    it("takes applyFrom from a page's script only", async () => {
+      api()
+      const { call } = await loadBackground()
+      expect(await call({ type: "applyFrom", jobId: "j1" })).toMatchObject({ ok: false })
+    })
   })
 
   it("rejects unknown messages", async () => {

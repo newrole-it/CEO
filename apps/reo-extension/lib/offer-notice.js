@@ -9,6 +9,7 @@
 import { errorKey, localeOf, translator } from "./copy.js"
 import { offerKey, readOffer, statusText } from "./offer.js"
 import { formatDate } from "./i18n.js"
+import { adapterFor } from "./boards/index.js"
 import { element, send, session } from "./page.js"
 
 export function startOffer(options = {}) {
@@ -386,8 +387,25 @@ export function startOffer(options = {}) {
     state.data = result.ok ? result.data : null
     state.marked = Boolean(state.data?.applied || state.data?.sameCompany?.length)
     state.fit = fit.ok ? (fit.data ?? null) : null
+    if (fit.ok) tellApplyFrom(state.fit?.offer?.jobId ?? null)
     render()
     followRun()
+  }
+
+  /**
+   * Which listed offer this tab shows, for the form filler: the background keeps it for the tab
+   * and for tabs opened from it, and checks that the offer is on the apply list. A board offer
+   * the person does not keep clears it; pages that are no list board leave it alone.
+   */
+  function tellApplyFrom(jobId) {
+    if (!jobId) {
+      let board = null
+      try {
+        board = adapterFor(new URL(location.href))
+      } catch (_error) {}
+      if (!board) return
+    }
+    void send("applyFrom", { jobId })
   }
 
   function forget() {

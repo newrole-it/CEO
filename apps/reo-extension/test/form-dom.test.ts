@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import * as Form from "../lib/form.js"
+import { readFileSync } from "node:fs"
+import { join } from "node:path"
 
 type Entry = {
   kind: string
@@ -503,5 +505,34 @@ describe("pageInfo", () => {
       siteName: "Acme",
     })
     expect(info.text).toHaveLength(12000)
+  })
+})
+
+describe("justjoin.it's own apply form", () => {
+  // The dialog as saved on 2026-12-06 (test/fixtures/justjoin-form.html), wrapped in a page.
+  const dialog = readFileSync(join(__dirname, "fixtures", "justjoin-form.html"), "utf8")
+
+  it("finds the name, e-mail and file fields and attaches the CV", () => {
+    document.body.innerHTML = `<div id="root">${dialog}</div>`
+    const root = F.findApplicationRoot(document, { hostname: "justjoin.it" })
+    expect(root?.id).toBe("apply-form")
+    const collection = F.collectFields(root!)
+    const labels = collection.fields.map((field) => field.label)
+    expect(labels).toEqual(
+      expect.arrayContaining([expect.stringMatching(/^First and last name/), "Email"])
+    )
+    const file = collection.fields.find((field) => field.type === "file")
+    expect(file, `fields: ${labels.join(" | ")}`).toBeTruthy()
+    const entry = collection.entries.get(file!.key)!
+    const pdf = new File(["%PDF"], "CV.pdf", { type: "application/pdf" })
+    // jsdom has no DataTransfer, and its input.files setter refuses anything but its own FileList.
+    Object.defineProperty(entry.el, "files", { configurable: true, writable: true, value: null })
+    const added: File[] = []
+    ;(globalThis as unknown as { DataTransfer: unknown }).DataTransfer = class {
+      files = added
+      items = { add: (item: File) => added.push(item) }
+    }
+    expect(F.fillFile(entry.el, pdf)).toBe(true)
+    expect(F.readValue(entry)).toBe("CV.pdf")
   })
 })

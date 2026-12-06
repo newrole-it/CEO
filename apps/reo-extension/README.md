@@ -59,6 +59,8 @@ Na stronie oferty kliknij w popupie „Dodaj tę ofertę do newrole.it”. Rozsz
 
 Na ofertach na LinkedIn, justjoin.it, No Fluff Jobs, pracuj.pl, theprotocol.it, Bulldogjob i znanych ATS rozszerzenie pyta aplikację, czy już aplikowano. Po włączeniu „Działaj na wszystkich stronach” robi to też na innych stronach, np. karierach firm. Jeśli nie aplikowano, nic się nie pokazuje.
 
+Na justjoin.it działa też wypełnianie własnego formularza (okno „Aplikuj”). Gdy oferta jest na liście do aplikowania, rozszerzenie zapamiętuje to dla karty (w `chrome.storage.session`, do 2 godzin, bez nowych uprawnień) i dla kart otwartych z niej, a przy wypełnianiu dołącza CV napisane pod tę ofertę i mówi, pod którą.
+
 - **„Już aplikowano na tę ofertę”:** ten sam adres oferty, także gdy to inny adres tej samej oferty na LinkedIn albo formularz zamiast opisu.
 - **„Prawdopodobnie już aplikowano na tę ofertę”:** inny adres, ale ta sama firma i stanowisko, które brzmi tak samo. Tak znajdziesz ofertę oglądaną na LinkedIn, jeśli aplikacja poszła przez ATS firmy. Panel pokazuje, z którą aplikacją ją powiązał, więc łatwo to sprawdzić.
 - **„W tej firmie już aplikowano”:** ta sama firma, inne stanowisko.

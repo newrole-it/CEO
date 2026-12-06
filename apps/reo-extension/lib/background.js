@@ -320,6 +320,44 @@ async function takeToast(tabId) {
   return stored[key] || null
 }
 
+// ---------------------------------------------------------------------- the offer a tab came from
+
+/** A hint about where a tab came from is dropped after this long. */
+const HINT_MAX_AGE_MS = 2 * 60 * 60 * 1000
+const hintKey = (tabId) => `hint:${tabId}`
+
+async function readHint(tabId) {
+  if (tabId == null || !chrome.storage.session) return null
+  const key = hintKey(tabId)
+  const stored = await chrome.storage.session.get(key).catch(() => ({}))
+  const hint = stored[key]
+  if (!hint) return null
+  if (Date.now() - hint.at > HINT_MAX_AGE_MS) {
+    await chrome.storage.session.remove(key).catch(() => undefined)
+    return null
+  }
+  return hint
+}
+
+async function writeHint(tabId, hint) {
+  if (tabId == null || !chrome.storage.session) return
+  if (hint) await chrome.storage.session.set({ [hintKey(tabId)]: hint }).catch(() => undefined)
+  else await chrome.storage.session.remove(hintKey(tabId)).catch(() => undefined)
+}
+
+/**
+ * The listed offer a tab shows. Only the apply list's own offers count: the answer of the
+ * apply-list route decides, so a page cannot name an offer the person did not list.
+ */
+async function rememberApplyFrom(tabId, jobId) {
+  if (typeof jobId !== "string" || !jobId) return writeHint(tabId, null)
+  const list = await api("/api/ext/apply-list")
+  // The app not answering says nothing about the offer: keep what the tab had.
+  if (!list.ok) return undefined
+  const listed = (list.data?.rows ?? []).some((row) => row.jobId === jobId)
+  return writeHint(tabId, listed ? { jobId, at: Date.now() } : null)
+}
+
 // ---------------------------------------------------------------------- messages
 
 /**
@@ -394,11 +432,22 @@ async function handle(message, sender) {
       return auditInTab(message.tabId)
     case "me":
       return api("/api/ext/me")
-    case "fill":
+    case "fill": {
+      const hint = await readHint(tabId)
       return api("/api/ext/fill", {
         method: "POST",
-        body: JSON.stringify({ page: message.page, fields: message.fields }),
+        body: JSON.stringify({
+          page: message.page,
+          fields: message.fields,
+          ...(hint ? { jobHint: hint.jobId } : {}),
+        }),
       })
+    }
+    case "applyFrom":
+      // The offer page says which listed offer this tab shows; null says it shows none.
+      if (tabId == null) return { ok: false, error: "forbidden" }
+      await rememberApplyFrom(tabId, message.jobId)
+      return { ok: true }
     case "submitted": {
       const result = await api("/api/ext/submitted", {
         method: "POST",
@@ -557,6 +606,16 @@ export function startBackground() {
       () => undefined
     )
   })
+
+  // A tab the offer's tab opened (the portal's Apply button, a link to the company's form) starts
+  // with the same hint. openerTabId needs no permission: Chrome's tabs reference lists only url,
+  // title, favIconUrl and pendingUrl as needing "tabs" or host permissions (checked 2026-12-06):
+  // https://developer.chrome.com/docs/extensions/reference/api/tabs
+  chrome.tabs.onCreated.addListener((tab) => {
+    if (tab.openerTabId == null) return
+    void readHint(tab.openerTabId).then((hint) => (hint ? writeHint(tab.id, hint) : undefined))
+  })
+  chrome.tabs.onRemoved.addListener((tabId) => void writeHint(tabId, null))
 
   chrome.runtime.onInstalled.addListener(({ reason }) => {
     void syncScripts()
