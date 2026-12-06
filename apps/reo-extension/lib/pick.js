@@ -39,13 +39,17 @@ export function startPick({ doc = document, send = defaultSend, href } = {}) {
     "position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:2147483000;" +
     "padding:10px 18px;border:0;border-radius:999px;background:#5b3df5;color:#fff;" +
     "font:600 14px system-ui,sans-serif;box-shadow:0 4px 16px rgba(0,0,0,.3);cursor:pointer;display:none"
+  isolate(bar)
   doc.body.appendChild(bar)
 
   function renderBar(note) {
     const n = ticks.size
-    bar.textContent = note ?? t(`pick.add.${pluralKind(n, locale)}`, { n })
-    bar.style.display = n > 0 || note ? "" : "none"
-    bar.disabled = sending
+    const text = note ?? t(`pick.add.${pluralKind(n, locale)}`, { n })
+    // Write only what changed: a write is a mutation the observer would see.
+    if (bar.textContent !== text) bar.textContent = text
+    const display = n > 0 || note ? "" : "none"
+    if (bar.style.display !== display) bar.style.display = display
+    if (bar.disabled !== sending) bar.disabled = sending
   }
 
   function label(el, text) {
@@ -53,12 +57,20 @@ export function startPick({ doc = document, send = defaultSend, href } = {}) {
     if (!node) {
       node = doc.createElement("span")
       node.setAttribute("data-nr-pick-label", "")
+      isolate(node)
       node.style.cssText =
         "position:absolute;top:8px;right:8px;z-index:2147483000;padding:2px 8px;border-radius:6px;" +
         "background:#fff;color:#222;border:1px solid #bbb;font:12px system-ui,sans-serif"
       el.appendChild(node)
     }
-    node.textContent = text
+    if (node.textContent !== text) node.textContent = text
+  }
+
+  /** The page's card handlers must not react to a click on our own nodes. */
+  function isolate(node) {
+    for (const name of ["click", "mousedown", "pointerdown"]) {
+      node.addEventListener(name, (event) => event.stopPropagation())
+    }
   }
 
   function decorate(card) {
@@ -71,6 +83,7 @@ export function startPick({ doc = document, send = defaultSend, href } = {}) {
     const box = doc.createElement("input")
     box.type = "checkbox"
     box.setAttribute("data-nr-pick", "")
+    isolate(box)
     box.checked = ticks.has(url)
     box.style.cssText =
       "position:absolute;top:8px;left:8px;z-index:2147483000;width:18px;height:18px;cursor:pointer"
@@ -97,31 +110,56 @@ export function startPick({ doc = document, send = defaultSend, href } = {}) {
     sending = true
     renderBar()
     const items = [...ticks.values()]
-    for (let from = 0; from < items.length; from += CHUNK) {
-      const chunk = items.slice(from, from + CHUNK)
-      const reply = await send({
-        type: "applyAdd",
-        locale,
-        items: chunk.map(({ url, title, company }) => ({ url, title, company })),
-      })
-      const results = reply?.ok ? reply.data?.results : null
-      if (!Array.isArray(results)) {
-        for (const item of chunk) mark(item.url, t("pick.limited"))
-        continue
+    try {
+      for (let from = 0; from < items.length; from += CHUNK) {
+        const chunk = items.slice(from, from + CHUNK)
+        let results = null
+        try {
+          const reply = await send({
+            type: "applyAdd",
+            locale,
+            items: chunk.map(({ url, title, company }) => ({ url, title, company })),
+          })
+          results = reply?.ok ? reply.data?.results : null
+        } catch (_error) {
+          results = null
+        }
+        if (!Array.isArray(results)) {
+          for (const item of chunk) mark(item.url, t("pick.limited"))
+          continue
+        }
+        for (const result of results) {
+          if (!CODES.includes(result?.code)) {
+            // An answer this version does not know: keep the tick, say it did not work.
+            if (result?.url) mark(result.url, t("pick.code.invalid"))
+            continue
+          }
+          mark(result.url, t(`pick.code.${result.code}`))
+          ticks.delete(result.url)
+          const box = boxes.get(result.url)
+          if (box) box.checked = false
+        }
       }
-      for (const result of results) {
-        if (CODES.includes(result.code)) mark(result.url, t(`pick.code.${result.code}`))
-        ticks.delete(result.url)
-        const box = boxes.get(result.url)
-        if (box) box.checked = false
-      }
+    } finally {
+      sending = false
+      renderBar()
     }
-    sending = false
-    renderBar()
   })
 
   let timer = null
-  const observer = new MutationObserver(() => {
+  const ours = (node) =>
+    node.nodeType === 1 &&
+    (node.hasAttribute("data-nr-pick") ||
+      node.hasAttribute("data-nr-pick-label") ||
+      node.hasAttribute("data-nr-bar"))
+  const observer = new MutationObserver((records) => {
+    // Our own checkboxes, labels and bar are mutations too; reacting to them would never stop.
+    const foreign = records.some(
+      (record) =>
+        ![...record.addedNodes, ...record.removedNodes].every(ours) ||
+        (record.addedNodes.length === 0 && record.removedNodes.length === 0)
+    )
+    if (!foreign) return
     if (timer) clearTimeout(timer)
     timer = setTimeout(scan, DEBOUNCE_MS)
   })

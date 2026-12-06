@@ -98,6 +98,101 @@ describe("startPick", () => {
   })
 })
 
+describe("startPick edge cases", () => {
+  const ok = (message: { items: { url: string }[] }, code = "queued") => ({
+    ok: true,
+    data: { results: message.items.map((item) => ({ url: item.url, code })) },
+  })
+  const tick = (n: number) =>
+    boxes()
+      .slice(0, n)
+      .forEach((box) => box.click())
+  const bar = () => document.querySelector<HTMLButtonElement>("[data-nr-bar]")!
+  const labels = () =>
+    [...document.querySelectorAll("[data-nr-pick-label]")].map((n) => n.textContent)
+
+  it("stops rescanning when the page does not change", async () => {
+    const spy = vi.spyOn(adapter(), "cards")
+    startPick({ href: HREF, send: vi.fn() })
+    tick(2)
+    await flush()
+    await flush()
+    spy.mockClear()
+    await flush()
+    await flush()
+    expect(spy).not.toHaveBeenCalled()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it("recovers when send rejects: label, ticks kept, bar usable again", async () => {
+    const send = vi.fn().mockRejectedValueOnce(new Error("Extension context invalidated"))
+    send.mockImplementation(async (m) => ok(m))
+    startPick({ href: HREF, send })
+    tick(2)
+    bar().click()
+    await vi.waitFor(() => expect(labels()).toHaveLength(2))
+    expect(labels()[0]).toBe(COPY.en["pick.limited"])
+    expect(boxes().filter((b) => b.checked)).toHaveLength(2)
+    expect(bar().disabled).toBe(false)
+    bar().click()
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2))
+    await vi.waitFor(() => expect(labels()[0]).toBe(COPY.en["pick.code.queued"]))
+  })
+
+  it("labels a failed reply and a reply without results, keeping the ticks", async () => {
+    for (const reply of [
+      { ok: false, error: "HTTP 500" },
+      { ok: true, data: {} },
+    ]) {
+      document.body.innerHTML = bodyHtml
+      const send = vi.fn(async () => reply)
+      startPick({ href: HREF, send })
+      tick(2)
+      bar().click()
+      await vi.waitFor(() => expect(labels()).toHaveLength(2))
+      expect(labels()[0]).toBe(COPY.en["pick.limited"])
+      expect(boxes().filter((b) => b.checked)).toHaveLength(2)
+    }
+  })
+
+  it("sends more than 25 ticks in chunks of at most 25, keeping the ticks of a failed chunk", async () => {
+    const total = adapter().cards(document).length
+    expect(total).toBeGreaterThan(26)
+    let call = 0
+    const send = vi.fn(async (m: { items: { url: string }[] }) => {
+      call += 1
+      return call === 2 ? { ok: false } : ok(m)
+    })
+    startPick({ href: HREF, send })
+    tick(total)
+    bar().click()
+    await vi.waitFor(() => expect(bar().disabled).toBe(false))
+    const sizes = send.mock.calls.map((c) => (c[0] as { items: unknown[] }).items.length)
+    expect(sizes.length).toBe(Math.ceil(total / 25))
+    expect(Math.max(...sizes)).toBeLessThanOrEqual(25)
+    expect(sizes.reduce((a, b) => a + b, 0)).toBe(total)
+    expect(boxes().filter((b) => b.checked)).toHaveLength(sizes[1])
+  })
+
+  it("keeps the tick and labels an unknown code as invalid", async () => {
+    const send = vi.fn(async (m: { items: { url: string }[] }) => ok(m, "from-the-future"))
+    startPick({ href: HREF, send })
+    tick(1)
+    bar().click()
+    await vi.waitFor(() => expect(labels()).toHaveLength(1))
+    expect(labels()[0]).toBe(COPY.en["pick.code.invalid"])
+    expect(boxes()[0].checked).toBe(true)
+  })
+
+  it("does not let clicks on its own checkbox reach the page", () => {
+    startPick({ href: HREF, send: vi.fn() })
+    const seen = vi.fn()
+    document.body.addEventListener("click", seen)
+    boxes()[0].click()
+    expect(seen).not.toHaveBeenCalled()
+  })
+})
+
 describe("copy", () => {
   it("has the pick keys in both languages", () => {
     for (const dictionary of [COPY.pl, COPY.en]) {

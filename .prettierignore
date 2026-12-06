@@ -18,3 +18,6 @@ apps/resume-engine-optimization/config/seed-companies-pl.json
 .claude/skills/*/
 !.claude/skills/newrole/
 .agents/skills/*/
+
+# saved pages used as test fixtures, kept byte for byte
+apps/*/test/fixtures/*.html
