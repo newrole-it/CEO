@@ -358,6 +358,40 @@ describe("linkedin adapter", () => {
     await vi.waitFor(() => expect(labels()).toContain(COPY.en["pick.code.ready"]))
   })
 
+  it("forgets ticks and the bar after moving to a page that is no list, starts fresh on a list", async () => {
+    let where = LI
+    const send = vi.fn(async (m: { type: string }) => answer("queued")(m))
+    startPick({ href: () => where, send })
+    tickOpen()
+    expect(bar().style.display).toBe("")
+    where = "https://www.linkedin.com/feed/"
+    const list = document.body.innerHTML
+    const own = bar()
+    document.body.innerHTML = "<main>feed</main>"
+    document.body.append(own)
+    await flush()
+    expect(own.style.display).toBe("none")
+    expect(document.querySelectorAll("[data-nr-pick]")).toHaveLength(0)
+    where = LI
+    const swap = document.createElement("div")
+    swap.innerHTML = list
+    document.body.append(swap)
+    await flush()
+    expect(document.querySelectorAll("[data-nr-pick]")).toHaveLength(25)
+    expect(document.querySelectorAll<HTMLInputElement>("[data-nr-pick]:checked")).toHaveLength(0)
+    expect(own.style.display).toBe("none")
+  })
+
+  it("keeps the ticks between two list pages", async () => {
+    let where = LI
+    startPick({ href: () => where, send: vi.fn() })
+    tickOpen()
+    where = "https://www.linkedin.com/jobs/search-results/?start=25"
+    document.body.appendChild(document.createElement("div"))
+    await flush()
+    expect(bar().style.display).toBe("")
+  })
+
   it("nothing on linkedin is clicked", async () => {
     const own = (node: unknown) =>
       node instanceof Element &&

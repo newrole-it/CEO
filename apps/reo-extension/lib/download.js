@@ -1,3 +1,6 @@
+/** The browser needs a moment to start reading the address before it is revoked. */
+const REVOKE_MS = 1000
+
 /**
  * Saves the offer's CV as a file: asks the service worker for it (message "cv"), which returns the
  * PDF as base64, and hands it to the browser through a temporary link with a `download` name.
@@ -27,12 +30,11 @@ export async function downloadCv(id, send, doc = document) {
     link.href = url
     link.download = file.name || "CV.pdf"
     link.click()
-    // One turn for the browser to start reading the address before it is revoked.
-    await new Promise((resolve) => setTimeout(resolve, 0))
+    const done = url
+    setTimeout(() => URL.revokeObjectURL(done), REVOKE_MS)
     return { ok: true }
   } catch (_error) {
-    return { ok: false }
-  } finally {
     if (url) URL.revokeObjectURL(url)
+    return { ok: false }
   }
 }

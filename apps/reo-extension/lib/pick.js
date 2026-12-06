@@ -21,7 +21,7 @@ export function startPick({ doc = document, send = defaultSend, href } = {}) {
   /** The board of the address now; LinkedIn moves between pages without a load, so asked again. */
   const boardNow = () => {
     try {
-      return adapterFor(new URL(href ?? doc.location.href))
+      return adapterFor(new URL(typeof href === "function" ? href() : (href ?? doc.location.href)))
     } catch (_error) {
       return null
     }
@@ -32,7 +32,7 @@ export function startPick({ doc = document, send = defaultSend, href } = {}) {
 
   /** Ticked offers by URL, for the life of the tab. */
   const ticks = new Map()
-  const handled = new WeakSet()
+  let handled = new WeakSet()
   const boxes = new Map()
   /** Offers the app has but without a text: their text comes from the pane the person opens. */
   const needText = new Set()
@@ -108,9 +108,25 @@ export function startPick({ doc = document, send = defaultSend, href } = {}) {
 
   function scan() {
     adapter = boardNow()
+    if (!adapter) leaveList()
     if (adapter) for (const card of adapter.cards(doc)) decorate(card)
     renderBar()
     void readOpen()
+  }
+
+  /**
+   * Moved to a page that is no list (feed, profile): nothing ticked or waiting for text belongs
+   * here. Ticks do survive a move between two list pages (pagination, a new search): the ticked
+   * offers are the person's choice, not the page's.
+   */
+  function leaveList() {
+    ticks.clear()
+    boxes.clear()
+    needText.clear()
+    lastOpen = null
+    triedUrl = null
+    handled = new WeakSet()
+    for (const node of doc.querySelectorAll("[data-nr-pick], [data-nr-pick-label]")) node.remove()
   }
 
   function mark(url, text) {

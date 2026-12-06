@@ -11,6 +11,7 @@ function stubUrl() {
 }
 
 afterEach(() => {
+  vi.useRealTimers()
   created.mockClear()
   revoked.mockClear()
   vi.restoreAllMocks()
@@ -30,6 +31,7 @@ describe("downloadCv", () => {
     ) {
       clicked.push(this)
     })
+    vi.useFakeTimers()
     const result = await downloadCv("cv1", send)
     expect(result).toEqual({ ok: true })
     expect(send).toHaveBeenCalledWith({ type: "cv", id: "cv1" })
@@ -39,6 +41,8 @@ describe("downloadCv", () => {
     const blob = (created.mock.calls[0] as unknown as [Blob])[0]
     expect(blob.type).toBe("application/pdf")
     expect(blob.size).toBe(pdf.length)
+    expect(revoked).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(1000)
     expect(revoked).toHaveBeenCalledWith("blob:nr-1")
     expect(document.querySelector("a[download]")).toBeNull()
   })

@@ -803,6 +803,7 @@ describe("Easy Apply: the CV next to the dialog", () => {
     await flush()
     expect(seen.filter((m) => m.type === "cv")).toEqual([{ type: "cv", id: "c1" }])
     expect(clicked.map((a) => a.download)).toEqual(["Jan_CV.pdf"])
+    await new Promise((resolve) => setTimeout(resolve, 1100))
     expect(revoked).toHaveBeenCalledWith("blob:nr-2")
     expect(dialog()!.outerHTML).toBe(before)
   })
