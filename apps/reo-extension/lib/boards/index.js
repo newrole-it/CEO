@@ -8,7 +8,8 @@
  * @property {string} id
  * @property {(url: URL) => boolean} matches
  * @property {(root: ParentNode) => Card[]} cards
- * @property {(doc: Document) => OpenOffer | null} [openOffer]
+ * @property {(doc: Document, href?: string) => OpenOffer | null} [openOffer] the offer open in a
+ *   pane on the page; `href` is the page's address (the document's own when left out)
  * @property {(doc: Document) => Element | null} [applyButton]
  */
 import { justjoin } from "./justjoin.js"

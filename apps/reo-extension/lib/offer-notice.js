@@ -427,6 +427,12 @@ export function startOffer(options = {}) {
       }
     } else if (data.kind === "invalid" || data.kind === "limited") {
       state.fitNote = { text: t(`fit.${data.kind}`) }
+    } else if (data.kind === "needs-text") {
+      // A LinkedIn offer without its text: nothing runs until the person opens it in the pane.
+      state.fitJobId = data.jobId
+      state.fitNote = { text: t("fit.needs-text") }
+      await refreshFit()
+      return
     } else {
       state.fitJobId = data.jobId
       await refreshFit()

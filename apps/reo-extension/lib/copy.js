@@ -44,6 +44,8 @@ const pl = {
   "fit.draft.link": "Sprawdź ofertę w newrole.it",
   "fit.invalid": "To nie wygląda na stronę oferty.",
   "fit.limited": "Za dużo odczytanych linków. Odczekaj godzinę i spróbuj ponownie.",
+  "fit.needs-text":
+    "Tej oferty z LinkedIn nie przeczytam sam, więc dodałem ją do listy do aplikowania. Odśwież stronę albo otwórz ofertę w panelu obok wyników wyszukiwania, a CV dopasuję w tle.",
   "fit.err.llm-unavailable":
     "Model AI nie jest skonfigurowany, więc nie da się dopasować CV. Ustawisz go w konfiguracji aplikacji.",
   "fit.err.no-base":
@@ -71,6 +73,7 @@ const pl = {
   "apply.download.failed": "Nie udało się pobrać CV. Spróbuj ponownie.",
   "apply.remove": "Usuń z listy",
   "apply.anyway": "Dopasuj mimo to",
+  "apply.retry": "Spróbuj ponownie",
   "apply.anyway.queued": "Dodane do kolejki.",
   "apply.anyway.needs-text": "Najpierw otwórz tę ofertę na LinkedIn, żebym mógł ją przeczytać.",
   "apply.anyway.not-on-list": "Tej oferty nie ma już na liście.",
@@ -385,6 +388,8 @@ const en = {
   "fit.draft.link": "Check the offer in newrole.it",
   "fit.invalid": "This doesn't look like an offer's page.",
   "fit.limited": "Too many links read. Wait an hour and try again.",
+  "fit.needs-text":
+    "I can't read a LinkedIn offer on my own, so I've put it on your apply list. Refresh the page or open the offer in the pane next to the search results, and I'll tailor the CV in the background.",
   "fit.err.llm-unavailable":
     "No AI model is configured, so the CV can't be tailored. Set one up in the app's configuration.",
   "fit.err.no-base":
@@ -411,6 +416,7 @@ const en = {
   "apply.download.failed": "The CV could not be downloaded. Try again.",
   "apply.remove": "Remove from the list",
   "apply.anyway": "Tailor anyway",
+  "apply.retry": "Try again",
   "apply.anyway.queued": "Added to the queue.",
   "apply.anyway.needs-text": "Open this offer on LinkedIn first so I can read it.",
   "apply.anyway.not-on-list": "This offer is no longer on the list.",

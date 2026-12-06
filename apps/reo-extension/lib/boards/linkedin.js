@@ -4,7 +4,7 @@
  *
  * Cards are [role=button][componentkey="job-card-component-ref-<id>"]; the id is the LinkedIn job
  * id and a card has no link of its own, so the address is built: /jobs/view/<id>/. The open offer
- * is the one in currentJobId (the address, or the page's own links); its description is the
+ * is the one the address names in currentJobId (or /jobs/view/N/); its description is the
  * [data-testid=expandable-text-box] under the heading "Informacje o ofercie pracy" / "About the
  * job". The "… więcej" button in it is a CSS clamp (aria-hidden): the whole text is in the page.
  * This reads the page the person opened; it never clicks, scrolls or loads anything.
@@ -52,15 +52,12 @@ function cards(root) {
   return out
 }
 
-/** The offer open in the pane: the address says which, else the page's own links do. */
-function openId(doc) {
-  const fromAddress = linkedInJobId(doc.location?.href ?? "")
-  if (fromAddress) return fromAddress
-  for (const link of doc.querySelectorAll('a[href*="currentJobId="]')) {
-    const id = linkedInJobId(new URL(link.getAttribute("href"), "https://www.linkedin.com/").href)
-    if (id) return id
-  }
-  return null
+/**
+ * The offer open in the pane, as the address names it (?currentJobId=N or /jobs/view/N/). Only the
+ * address: a link on the page may name another offer, and the pane's text would be kept under it.
+ */
+function openId(href) {
+  return linkedInJobId(href ?? "")
 }
 
 /** The description box in the section under the "about the job" heading. */
@@ -88,8 +85,8 @@ function ownText(box) {
     .trim()
 }
 
-function openOffer(doc) {
-  const id = openId(doc)
+function openOffer(doc, href = doc.location?.href) {
+  const id = openId(href)
   if (!id) return null
   const box = descriptionBox(doc)
   if (!box) return null

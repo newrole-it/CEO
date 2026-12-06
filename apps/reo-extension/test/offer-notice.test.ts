@@ -10,7 +10,7 @@ import {
   readOffer,
   statusLine,
 } from "../lib/offer.js"
-import { translator } from "../lib/copy.js"
+import { COPY, translator } from "../lib/copy.js"
 import { startOffer } from "../lib/offer-notice.js"
 
 /**
@@ -662,6 +662,30 @@ describe('"Dopasuj CV" in the panel', () => {
     expect(link.textContent).toBe("Sprawdź ofertę w newrole.it")
     expect(link.href).toBe("http://127.0.0.1:43123/offers?add=x")
     expect(button()?.textContent).toBe("Dopasuj CV")
+  })
+
+  it("asks for the offer's text when the app has none for a LinkedIn offer", async () => {
+    for (const [language, expected] of [
+      ["pl-PL", COPY.pl["fit.needs-text"]],
+      ["en-GB", COPY.en["fit.needs-text"]],
+    ]) {
+      vi.spyOn(navigator, "language", "get").mockReturnValue(language)
+      setPage("Java Developer - Acme", posting("Acme", "Java Developer"))
+      const seen: Message[] = []
+      await load(
+        fitting([{ offer: null, cv: null, run: null }], seen, {
+          ok: true,
+          data: { kind: "needs-text", jobId: "j1" },
+        })
+      )
+      button()?.click()
+      await flush()
+      expect(expected).toBeTruthy()
+      expect(shadow?.textContent).toContain(expected)
+      expect(shadow?.textContent).not.toContain(
+        COPY[language === "pl-PL" ? "pl" : "en"]["fit.err.failed"]
+      )
+    }
   })
 
   it("says why a run failed and lets the person try again", async () => {

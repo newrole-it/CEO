@@ -343,9 +343,16 @@ function applyRow(row, base) {
       })
     )
   }
-  if (row.state === "maybe-ready" || row.state === "idle") {
+  // A failed row is queued again the same way: the failed task stays as it was, a new one runs.
+  const again =
+    row.state === "failed"
+      ? ["apply-retry", "apply.retry"]
+      : row.state === "maybe-ready" || row.state === "idle"
+        ? ["apply-anyway", "apply.anyway"]
+        : null
+  if (again) {
     actions.append(
-      applyButton("apply-anyway", "apply.anyway", async (button) => {
+      applyButton(again[0], again[1], async (button) => {
         button.disabled = true
         const result = await ask({ type: "applyAnyway", jobId: row.jobId, locale })
         button.disabled = false

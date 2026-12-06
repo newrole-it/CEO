@@ -6,10 +6,14 @@
 import { adapterFor } from "./boards/index.js"
 import { localeOf, translator } from "./copy.js"
 import { pluralKind } from "./i18n.js"
+import { linkedInJobId } from "./offer.js"
 
 const CHUNK = 25
 const DEBOUNCE_MS = 300
 const CODES = ["queued", "ready", "maybe-ready", "needs-text", "applied", "invalid"]
+/** What POST /api/ext/apply-list takes; a longer card would make it refuse the whole batch. */
+const MAX_TITLE = 200
+const MAX_COMPANY = 120
 
 function defaultSend(message) {
   return chrome.runtime.sendMessage(message)
@@ -18,10 +22,11 @@ function defaultSend(message) {
 export function startPick({ doc = document, send = defaultSend, href } = {}) {
   const locale = localeOf(navigator.language)
   const t = translator(locale)
+  const hrefNow = () => (typeof href === "function" ? href() : (href ?? doc.location.href))
   /** The board of the address now; LinkedIn moves between pages without a load, so asked again. */
   const boardNow = () => {
     try {
-      return adapterFor(new URL(typeof href === "function" ? href() : (href ?? doc.location.href)))
+      return adapterFor(new URL(hrefNow()))
     } catch (_error) {
       return null
     }
@@ -41,6 +46,8 @@ export function startPick({ doc = document, send = defaultSend, href } = {}) {
   let triedUrl = null
   let reading = false
   let sending = false
+  /** The address the apply list was last asked for: asked again only when LinkedIn moves on. */
+  let listedAt = null
 
   const bar = doc.createElement("button")
   bar.type = "button"
@@ -111,6 +118,31 @@ export function startPick({ doc = document, send = defaultSend, href } = {}) {
     if (!adapter) leaveList()
     if (adapter) for (const card of adapter.cards(doc)) decorate(card)
     renderBar()
+    if (adapter?.openOffer && hrefNow() !== listedAt) {
+      listedAt = hrefNow()
+      void askList()
+    }
+    void readOpen()
+  }
+
+  /**
+   * LinkedIn offers on the list that still need their text, added in this tab or any other, before
+   * a reload or not: their text comes from the pane when the person opens one. Asked when the frame
+   * starts and when LinkedIn moves to another address, not on every change of the page.
+   */
+  async function askList() {
+    let rows = null
+    try {
+      const reply = await send({ type: "applyList" })
+      rows = reply?.ok ? reply.data?.rows : null
+    } catch (_error) {
+      rows = null
+    }
+    if (!Array.isArray(rows)) return
+    for (const row of rows) {
+      const id = row?.state === "needs-text" ? linkedInJobId(String(row.url ?? "")) : null
+      if (id) needText.add(`https://www.linkedin.com/jobs/view/${id}/`)
+    }
     void readOpen()
   }
 
@@ -142,7 +174,7 @@ export function startPick({ doc = document, send = defaultSend, href } = {}) {
     if (!adapter?.openOffer || reading || needText.size === 0) return
     let offer = null
     try {
-      offer = adapter.openOffer(doc)
+      offer = adapter.openOffer(doc, hrefNow())
     } catch (_error) {
       offer = null
     }
@@ -192,7 +224,11 @@ export function startPick({ doc = document, send = defaultSend, href } = {}) {
           const reply = await send({
             type: "applyAdd",
             locale,
-            items: chunk.map(({ url, title, company }) => ({ url, title, company })),
+            items: chunk.map(({ url, title, company }) => ({
+              url,
+              title: title?.slice(0, MAX_TITLE),
+              company: company?.slice(0, MAX_COMPANY),
+            })),
           })
           results = reply?.ok ? reply.data?.results : null
         } catch (_error) {

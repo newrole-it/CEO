@@ -282,7 +282,7 @@ describe("linkedin adapter", () => {
   })
 
   it("reads the open offer from the pane, whole, without the show-more button", () => {
-    const offer = adapterFor(new URL(LI))!.openOffer!(document)!
+    const offer = adapterFor(new URL(LI))!.openOffer!(document, LI)!
     expect(offer).toMatchObject({
       url: OPEN,
       title: "GenAI Architect",
@@ -304,7 +304,7 @@ describe("linkedin adapter", () => {
     await vi.waitFor(() => expect(texts(send)).toHaveLength(1))
     const sent = texts(send)[0] as unknown as Record<string, unknown>
     expect(sent.url).toBe(OPEN)
-    expect(sent.text).toBe(adapterFor(new URL(LI))!.openOffer!(document)!.text)
+    expect(sent.text).toBe(adapterFor(new URL(LI))!.openOffer!(document, LI)!.text)
     expect(sent.locale).toBe("en")
     await vi.waitFor(() => expect(labels()).toContain(COPY.en["pick.code.queued"]))
     await flush()
@@ -331,7 +331,7 @@ describe("linkedin adapter", () => {
       const button = el.querySelector("[data-testid=expandable-text-button]")!
       el.textContent = text
       el.appendChild(button)
-      expect(adapterFor(new URL(LI))!.openOffer!(document)!.whole).toBe(false)
+      expect(adapterFor(new URL(LI))!.openOffer!(document, LI)!.whole).toBe(false)
       const send = vi.fn(async (m: { type: string }) => answer("queued")(m))
       startPick({ href: LI, send })
       tickOpen()
@@ -390,6 +390,89 @@ describe("linkedin adapter", () => {
     document.body.appendChild(document.createElement("div"))
     await flush()
     expect(bar().style.display).toBe("")
+  })
+
+  it("an address without currentJobId names no open offer, whatever the page's links say", async () => {
+    const bare = "https://www.linkedin.com/jobs/search-results/?keywords=x"
+    expect(document.querySelectorAll('a[href*="currentJobId="]').length).toBeGreaterThan(0)
+    expect(adapterFor(new URL(bare))!.openOffer!(document, bare)).toBeNull()
+    expect(adapterFor(new URL(OPEN))!.openOffer!(document, OPEN)?.url).toBe(OPEN)
+    const send = vi.fn(async (m: { type: string }) => answer("queued")(m))
+    startPick({ href: bare, send })
+    tickOpen()
+    bar().click()
+    await vi.waitFor(() => expect(labels()).toHaveLength(1))
+    await flush()
+    expect(texts(send)).toHaveLength(0)
+  })
+
+  it("a fresh tab sends the text of a listed offer that needs it, once", async () => {
+    const lists: unknown[] = []
+    const send = vi.fn(async (m: { type: string }) => {
+      if (m.type === "applyList") {
+        lists.push(m)
+        return {
+          ok: true,
+          data: {
+            rows: [
+              { jobId: "j1", url: OPEN, state: "needs-text" },
+              { jobId: "j2", url: "https://www.linkedin.com/jobs/view/1/", state: "ready" },
+            ],
+          },
+        }
+      }
+      return { ok: true, data: { code: "queued" } }
+    })
+    startPick({ href: LI, send })
+    await vi.waitFor(() => expect(texts(send)).toHaveLength(1))
+    expect(texts(send)[0].url).toBe(OPEN)
+    await vi.waitFor(() => expect(labels()).toContain(COPY.en["pick.code.queued"]))
+    document.body.appendChild(document.createElement("div"))
+    await flush()
+    await flush()
+    expect(texts(send)).toHaveLength(1)
+    expect(lists).toHaveLength(1)
+  })
+
+  it("asks for the list again after LinkedIn moves to another address, not on every change", async () => {
+    let where = "https://www.linkedin.com/jobs/search-results/?keywords=x"
+    const kinds: string[] = []
+    const send = vi.fn(async (m: { type: string }) => {
+      kinds.push(m.type)
+      if (m.type === "applyList") {
+        return { ok: true, data: { rows: [{ jobId: "j1", url: OPEN, state: "needs-text" }] } }
+      }
+      return { ok: true, data: { code: "queued" } }
+    })
+    startPick({ href: () => where, send })
+    await flush()
+    document.body.appendChild(document.createElement("div"))
+    await flush()
+    expect(kinds.filter((k) => k === "applyList")).toHaveLength(1)
+    expect(texts(send)).toHaveLength(0)
+    where = LI
+    document.body.appendChild(document.createElement("div"))
+    await flush()
+    await vi.waitFor(() => expect(texts(send)).toHaveLength(1))
+    expect(kinds.filter((k) => k === "applyList")).toHaveLength(2)
+  })
+
+  it("cuts a long title and company to what the app takes", async () => {
+    const card = adapterFor(new URL(LI))!.cards(document)[0].el
+    const [titleLine, companyLine] = card.querySelectorAll("p")
+    const title = titleLine.querySelector('[aria-hidden="true"]') ?? titleLine
+    title.textContent = "T".repeat(300)
+    companyLine.textContent = "C".repeat(200)
+    const send = vi.fn(async (m: { type: string }) => answer("queued")(m))
+    startPick({ href: LI, send })
+    card.querySelector<HTMLInputElement>("[data-nr-pick]")!.click()
+    bar().click()
+    await vi.waitFor(() => expect(send.mock.calls.some((c) => c[0].type === "applyAdd")).toBe(true))
+    const add = send.mock.calls.map((c) => c[0]).find((m) => m.type === "applyAdd") as unknown as {
+      items: { title: string; company: string }[]
+    }
+    expect(add.items[0].title).toBe("T".repeat(200))
+    expect(add.items[0].company).toBe("C".repeat(120))
   })
 
   it("nothing on linkedin is clicked", async () => {

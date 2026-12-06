@@ -255,6 +255,24 @@ describe("the apply list in the popup", () => {
     expect(sent.find((m) => m.type === "applyAnyway")).toMatchObject({ jobId: "j-maybe-ready" })
   })
 
+  it("offers a retry on a failed row, which queues the offer again", async () => {
+    const { sent } = await open(
+      "popup",
+      "en-GB",
+      listReplies([row("failed", { error: "llm-failed" })], {
+        applyAnyway: () => ({ ok: true, data: { code: "queued" } }),
+      })
+    )
+    const retry = rowOf("failed").querySelector<HTMLButtonElement>(".apply-retry")
+    expect(retry?.textContent).toBe("Try again")
+    expect(rowOf("failed").querySelector(".apply-anyway")).toBeNull()
+    retry!.click()
+    await settle()
+    expect(sent.find((m) => m.type === "applyAnyway")).toMatchObject({ jobId: "j-failed" })
+    await open("popup", "pl-PL", listReplies([row("failed", { error: "llm-failed" })]))
+    expect(rowOf("failed").querySelector(".apply-retry")?.textContent).toBe("Spróbuj ponownie")
+  })
+
   it("shows the translated reason of a failed row", async () => {
     await open("popup", "en-GB", listReplies([row("failed", { error: "no-base" })]))
     expect(rowOf("failed").textContent).toContain("There is no CV or profile to start from.")
