@@ -340,6 +340,27 @@ describe("fillForm: the CV of the offer", () => {
     })
   })
 
+  it("a LinkedIn pane's address finds the offer kept under /jobs/view/N/", async () => {
+    mocked(findJobByUrl).mockImplementation(async (url: string) =>
+      url === "https://www.linkedin.com/jobs/view/4492943331/"
+        ? { id: "jobLi", title: "Data Engineer", company: { name: "Xebia" } }
+        : null
+    )
+    mocked(tailoredCv).mockImplementation(async (_userId: number, jobId: string) =>
+      jobId === "jobLi" ? { id: "cvLi", title: "CV Xebia" } : null
+    )
+    const pane = {
+      ...page,
+      url: "https://www.linkedin.com/jobs/search-results/?currentJobId=4492943331&keywords=data",
+    }
+    const result = await fillForm({ userId: 2, page: pane, fields: fileField })
+    expect(result.cv).toEqual({
+      id: "cvLi",
+      title: "CV Xebia",
+      offer: { company: "Xebia", title: "Data Engineer" },
+    })
+  })
+
   it("no hint, an ATS page of a listed offer by company and title gives that CV", async () => {
     mocked(cvOfListedOffer).mockResolvedValue(forOffer)
     const result = await fillForm({ userId: 2, page, fields: fileField })

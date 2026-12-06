@@ -1,6 +1,7 @@
 import { draftAnswers } from "src/server/answers/service"
 import type { DraftResult } from "src/server/answers/types"
 import { findApplicationByUrl, findJobByUrl } from "src/server/applications/service"
+import { canonicalApplyUrl } from "src/server/apply-list/linkedin"
 import { cvOfListedOffer, cvOfOwnOffer } from "src/server/apply-list/service"
 import { defaultCv, tailoredCv } from "src/server/cv/service"
 import { getApplicant } from "src/server/profile/applicant"
@@ -177,10 +178,13 @@ async function cvForFill(
       const own = await cvOfOwnOffer(userId, jobHint)
       if (own) return own
     }
-    const job = await findJobByUrl(page.url)
-    const tailored = job ? await tailoredCv(userId, job.id) : null
-    if (job && tailored) {
-      return { ...tailored, offer: { company: job.company.name, title: job.title } }
+    // LinkedIn's search pane names the offer by ?currentJobId=N; intake keeps it at /jobs/view/N/
+    for (const url of new Set([page.url, canonicalApplyUrl(page.url)])) {
+      const job = await findJobByUrl(url)
+      const tailored = job ? await tailoredCv(userId, job.id) : null
+      if (job && tailored) {
+        return { ...tailored, offer: { company: job.company.name, title: job.title } }
+      }
     }
     const rules = extractJobByRules(page)
     const listed = await cvOfListedOffer(userId, { url: page.url, ...rules })

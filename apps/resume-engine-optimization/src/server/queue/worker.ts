@@ -31,6 +31,11 @@ export type { TaskHandler } from "src/server/queue/handlers"
 const WORKER_ID = `worker-${process.pid}`
 const STALE_MS = 20 * 60 * 1000
 const HEARTBEAT_MS = 30_000
+/**
+ * A CV_TAILOR task beats every HEARTBEAT_MS while it runs; four missed beats mean its process is
+ * gone (a restart), so it is put back after about 2 minutes, not 20.
+ */
+const TAILOR_STALE_MS = 4 * HEARTBEAT_MS
 
 /** The tasks this process is running now: one per loop at most. */
 const inFlight = new Set<string>()
@@ -55,18 +60,40 @@ export type WorkerDeps = {
   labErase?: (requester: string) => Promise<void>
 }
 
+/**
+ * A CV_TAILOR cut off by a restart is not a try: the one claimTask took is given back, so restarts
+ * never turn a run into a DEAD "Timed out". Other types keep counting it.
+ */
+function interruptedTry(task: { type: string; attempts: number }) {
+  return task.type === CV_TAILOR && task.attempts > 0 ? { attempts: { decrement: 1 } } : {}
+}
+
 export async function recoverStaleTasks() {
-  const cutoff = new Date(Date.now() - STALE_MS)
+  const now = Date.now()
+  const others = APP_TASKS.filter((type) => type !== CV_TAILOR)
   const stale = await db.backgroundTask.findMany({
-    where: { status: "RUNNING", type: { in: [...APP_TASKS] }, lockedAt: { lt: cutoff } },
+    where: {
+      status: "RUNNING",
+      OR: [
+        { type: { in: others }, lockedAt: { lt: new Date(now - STALE_MS) } },
+        { type: CV_TAILOR, lockedAt: { lt: new Date(now - TAILOR_STALE_MS) } },
+      ],
+    },
   })
   for (const task of stale) {
+    const tailor = task.type === CV_TAILOR
     await db.backgroundTask.update({
       where: { id: task.id },
       data:
-        task.attempts >= task.maxAttempts
+        !tailor && task.attempts >= task.maxAttempts
           ? { status: "DEAD", lastError: "Timed out", finishedAt: new Date() }
-          : { status: "PENDING", lockedAt: null, lockedBy: null, runAt: new Date() },
+          : {
+              status: "PENDING",
+              lockedAt: null,
+              lockedBy: null,
+              runAt: new Date(),
+              ...interruptedTry(task),
+            },
     })
   }
 }
@@ -80,8 +107,58 @@ async function requeueTask(taskId: string) {
   if (!task || task.status !== "RUNNING") return
   await db.backgroundTask.update({
     where: { id: task.id },
-    data: { status: "PENDING", lockedAt: null, lockedBy: null, runAt: new Date() },
+    data: {
+      status: "PENDING",
+      lockedAt: null,
+      lockedBy: null,
+      runAt: new Date(),
+      ...interruptedTry(task),
+    },
   })
+}
+
+/**
+ * Under `npm run worker` one Ctrl+C reaches the worker twice, a few milliseconds apart: from the
+ * terminal and relayed by npm (seen 2026-12-06; `tsx scripts/worker.ts` alone gets it once).
+ */
+const SAME_PRESS_MS = 1000
+
+/**
+ * The stop of `npm run worker` (scripts/worker.ts). The first signal stops claiming and lets the
+ * tasks that run finish: putting one back while its model call goes on would let another worker
+ * run the model for the same offer again. A second signal puts them back and exits at once.
+ * A signal within SAME_PRESS_MS of the first counts as that same press.
+ */
+export function workerStopper(
+  signal: { stopped: boolean },
+  deps: {
+    requeue?: () => Promise<void>
+    exit?: (code: number) => void
+    log?: (line: string) => void
+    now?: () => number
+  } = {}
+) {
+  const requeue = deps.requeue ?? requeueInFlight
+  const exit = deps.exit ?? ((code: number) => process.exit(code))
+  const log = deps.log ?? ((line: string) => console.error(line))
+  const now = deps.now ?? Date.now
+  let firstAt = 0
+  return async (kind: NodeJS.Signals): Promise<void> => {
+    if (!signal.stopped) {
+      signal.stopped = true
+      firstAt = now()
+      log(`newrole.it worker stopping on ${kind}: running tasks finish first; again to stop now`)
+      return
+    }
+    if (now() - firstAt < SAME_PRESS_MS) return
+    log(`newrole.it worker stopping now on ${kind}: running tasks go back to the queue`)
+    try {
+      await requeue()
+    } catch (error) {
+      console.error("Could not requeue in-flight work", error)
+    }
+    exit(130)
+  }
 }
 
 export async function claimTask(types: readonly string[]) {
@@ -234,7 +311,12 @@ export async function workOnce(
 
 export async function workerLoop(
   signal?: { stopped: boolean },
-  types: readonly string[] = MAIN_TASKS
+  types: readonly string[] = MAIN_TASKS,
+  /**
+   * requeueOnStop: false leaves the tasks of this process's other loops running when this loop
+   * stops (npm run worker lets them finish); the server puts them back, as it exits soon after.
+   */
+  options: { requeueOnStop?: boolean } = {}
 ) {
   const mainLoop = types.includes(SHEET_SYNC)
   let backoff = 1000
@@ -258,6 +340,7 @@ export async function workerLoop(
       backoff = Math.min(30_000, backoff * 2)
     }
   }
+  if (options.requeueOnStop === false) return
   try {
     await requeueInFlight()
   } catch (error) {
@@ -288,7 +371,8 @@ export function startInServer() {
     // Now, not after a grace period: Next exits as soon as its own cleanup ends, and next dev
     // kills its server 100 ms after the signal. In next dev, Ctrl+C exits in this same tick
     // (below), before the write lands. A task that still finishes stays done; one left RUNNING
-    // by a process that died first is recovered by recoverStaleTasks after STALE_MS.
+    // by a process that died first is recovered by recoverStaleTasks after STALE_MS
+    // (TAILOR_STALE_MS for a CV_TAILOR).
     void requeueInFlight().catch((error) =>
       console.error("Could not requeue in-flight work", error)
     )

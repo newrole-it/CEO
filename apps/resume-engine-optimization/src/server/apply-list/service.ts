@@ -137,7 +137,8 @@ async function ownCvId(userId: number, jobId: string): Promise<string | null> {
   return cv?.id ?? null
 }
 
-async function putOnList(userId: number, jobId: string): Promise<void> {
+/** Puts the person's offer on the apply list; the first date it was put there is kept. */
+export async function putOnList(userId: number, jobId: string): Promise<void> {
   const offer = await db.userOffer.findUnique({
     where: { userId_jobId: { userId, jobId } },
     select: { applyListAt: true },
@@ -232,7 +233,7 @@ async function listedOffer(userId: number, jobId: string) {
 }
 
 /** A LinkedIn offer is never read by us: it waits for the text the person pastes. */
-async function lacksLinkedInText(userId: number, jobId: string): Promise<boolean> {
+export async function lacksLinkedInText(userId: number, jobId: string): Promise<boolean> {
   const job = await db.job.findUnique({ where: { id: jobId }, select: { originalUrl: true } })
   return Boolean(job && isLinkedInUrl(job.originalUrl) && !(await hasText(userId, jobId)))
 }

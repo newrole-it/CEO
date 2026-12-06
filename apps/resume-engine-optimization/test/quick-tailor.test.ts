@@ -9,6 +9,8 @@ import { CV_TAILOR } from "../src/server/queue/enqueue"
 import { workOnce } from "../src/server/queue/worker"
 import { offerFit, startQuickTailor } from "../src/server/offers/quick-tailor"
 import { listOffers } from "../src/server/offers/service"
+import { addToApplyList, cvOfListedOffer, listApplyList } from "../src/server/apply-list/service"
+import type { ReadOfferDeps } from "../src/server/applications/read-offer"
 import type { LlmClient } from "@newrole/llm/common"
 import { syntheticCv } from "@newrole/cv-core/fixtures"
 
@@ -22,6 +24,8 @@ const db = new PrismaClient({ adapter: pgAdapter() })
 const stamp = `quick-${Date.now()}`
 
 const userIds: number[] = []
+/** LinkedIn addresses name the offer by digits only, so they cannot carry the stamp. */
+const linkedInUrls: string[] = []
 
 after(async () => {
   for (const userId of userIds) {
@@ -31,7 +35,9 @@ after(async () => {
   }
   await db.user.deleteMany({ where: { email: { contains: stamp } } })
   await db.job.deleteMany({ where: { originalUrl: { contains: stamp } } })
+  await db.job.deleteMany({ where: { originalUrl: { in: linkedInUrls } } })
   await db.company.deleteMany({ where: { normalizedName: { contains: stamp } } })
+  await db.company.deleteMany({ where: { name: { contains: stamp } } })
   await db.$disconnect()
 })
 
@@ -233,4 +239,84 @@ test("another person's offer and CV stay theirs", async () => {
     cv: null,
     run: null,
   })
+})
+
+/** A LinkedIn offer's id no other run uses: /jobs/view/<id>/ is where intake keeps it. */
+function linkedInView(): { id: string; view: string } {
+  counter += 1
+  const id = `${Date.now()}${counter}`
+  const view = `https://www.linkedin.com/jobs/view/${id}/`
+  linkedInUrls.push(view)
+  return { id, view }
+}
+
+/** Nothing is fetched in these tests: a read that reaches for the network fails at once. */
+const noRead: ReadOfferDeps = {
+  ingest: async () => {
+    throw new Error("no network in tests")
+  },
+  board: async () => {
+    throw new Error("no network in tests")
+  },
+  model: async () => null,
+}
+
+test("a listed LinkedIn offer is found from the search pane's address", async () => {
+  const user = await makeUser()
+  const { id, view } = linkedInView()
+  const [added] = await addToApplyList(
+    user.id,
+    [{ url: view, company: `Lin ${stamp}`, title: "Data Engineer" }],
+    "pl"
+  )
+  assert.equal(added.code, "needs-text")
+  const pane = `https://www.linkedin.com/jobs/search-results/?currentJobId=${id}&keywords=data`
+  const fit = await offerFit(user.id, { url: pane })
+  assert.equal(fit.offer?.jobId, added.jobId, "the pane's address names the listed offer")
+})
+
+test("an offer tailored with Dopasuj CV is on the apply list, and the form finds its CV", async () => {
+  registerCvTailor({ llm: fakeLlm(tailorReply) })
+  const user = await makeUser()
+  const job = await makeJob()
+  await createCv({ userId: user.id, from: "content", content: syntheticCv(2), title: "Główne" })
+  const start = await startQuickTailor({ userId: user.id, url: job.originalUrl, locale: "pl" })
+  assert.deepEqual(start, { kind: "started", jobId: job.id })
+  assert.deepEqual(
+    (await listApplyList(user.id)).map((row) => row.jobId),
+    [job.id],
+    "on the list while it runs"
+  )
+  await runQueuedTailor()
+  const [row] = await listApplyList(user.id)
+  assert.equal(row?.state, "ready")
+  const company = await db.company.findUniqueOrThrow({ where: { id: job.companyId } })
+  const found = await cvOfListedOffer(user.id, {
+    url: "https://jobs.lever.co/elsewhere/abc/apply",
+    company: company.name,
+    title: job.title,
+  })
+  assert.equal(found?.id, row.cvId, "the form on the employer's page gets the tailored CV")
+})
+
+test("Dopasuj CV on a LinkedIn offer without its text asks for the text and queues nothing", async () => {
+  const user = await makeUser()
+  const { id, view } = linkedInView()
+  const [added] = await addToApplyList(
+    user.id,
+    [{ url: view, company: `Lin ${stamp}`, title: "Data Engineer" }],
+    "pl"
+  )
+  assert.equal(added.code, "needs-text")
+  const pane = `https://www.linkedin.com/jobs/search-results/?currentJobId=${id}`
+  for (const url of [view, pane]) {
+    const start = await startQuickTailor({ userId: user.id, url, locale: "pl", read: noRead })
+    assert.deepEqual(start, { kind: "needs-text", jobId: added.jobId }, url)
+  }
+  assert.equal(
+    await db.backgroundTask.count({
+      where: { type: CV_TAILOR, AND: [{ payload: { path: ["userId"], equals: user.id } }] },
+    }),
+    0
+  )
 })

@@ -4,6 +4,8 @@ import type { StepUpdate } from "@newrole/cv-core/progress"
 import { parseTailorNotes, type TailorNotes } from "@newrole/cv-core/tailor"
 import { findJobByUrl } from "src/server/applications/service"
 import { postingUrlCandidates } from "src/server/autofill/job-extract"
+import { canonicalApplyUrl } from "src/server/apply-list/linkedin"
+import { lacksLinkedInText, putOnList } from "src/server/apply-list/service"
 import { enqueueCvTailor, tailorTaskState } from "src/server/apply-list/tailor-task"
 import type { CvLanguage } from "src/server/cv/service"
 import type { ReadOfferDeps } from "src/server/applications/read-offer"
@@ -73,7 +75,9 @@ async function ownOffer(
   if (page.jobId) ids.push(page.jobId)
   else {
     const url = offerLink(page.url)
-    for (const candidate of url ? postingUrlCandidates(url) : []) {
+    // LinkedIn's search pane names the offer by ?currentJobId=N; intake keeps it at /jobs/view/N/
+    const candidates = url ? [...postingUrlCandidates(url), canonicalApplyUrl(url)] : []
+    for (const candidate of new Set(candidates)) {
       const job = await findJobByUrl(candidate).catch(() => null)
       if (job) ids.push(job.id)
     }
@@ -130,13 +134,17 @@ export type QuickTailorStart =
   | { kind: "invalid" }
   /** The page needs the person's check before it becomes an offer; `path` opens that in the app */
   | { kind: "draft"; path: string; company: string | null; title: string | null }
-  /** started: a run began. running: one was already going. ready: the offer has its CV. */
-  | { kind: "started" | "running" | "ready"; jobId: string }
+  /**
+   * started: a run began. running: one was already going. ready: the offer has its CV. needs-text:
+   * a LinkedIn offer without the person's text, which is never read for them; nothing is queued.
+   */
+  | { kind: "started" | "running" | "ready" | "needs-text"; jobId: string }
 
 /**
  * Adds the offer behind the address and starts tailoring for it, unless a CV for it exists or a
- * task is queued or running: a second click, or a second tab, never writes the CV twice. `read`
- * is injectable for tests.
+ * task is queued or running: a second click, or a second tab, never writes the CV twice. The
+ * offer goes on the apply list, so the form on the employer's page gets its CV. `read` is
+ * injectable for tests.
  */
 export async function startQuickTailor(input: {
   userId: number
@@ -146,7 +154,9 @@ export async function startQuickTailor(input: {
   read?: ReadOfferDeps
 }): Promise<QuickTailorStart> {
   const { userId, locale } = input
-  const check = await addOfferByLink(userId, input.url, input.read)
+  // a LinkedIn offer under the one address intake keeps it at (src/server/apply-list/linkedin.ts)
+  const link = offerLink(input.url)
+  const check = await addOfferByLink(userId, link ? canonicalApplyUrl(link) : input.url, input.read)
   if (check.kind === "invalid") return { kind: "invalid" }
   if (check.kind === "draft") {
     return {
@@ -157,11 +167,13 @@ export async function startQuickTailor(input: {
     }
   }
   const jobId = check.jobId
+  await putOnList(userId, jobId)
   const written = await db.cvDocument.findFirst({
     where: { userId, jobId, docType: "CV" },
     select: { id: true },
   })
   if (written) return { kind: "ready", jobId }
+  if (await lacksLinkedInText(userId, jobId)) return { kind: "needs-text", jobId }
   const { reused } = await enqueueCvTailor({ userId, jobId, locale })
   return { kind: reused ? "running" : "started", jobId }
 }
