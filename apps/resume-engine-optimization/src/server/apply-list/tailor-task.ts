@@ -10,6 +10,7 @@ import { readOnlyWhenTailoring } from "src/server/offers/service"
 import { CV_TAILOR } from "src/server/queue/enqueue"
 import { TaskDeferred, registerTaskHandler } from "src/server/queue/handlers"
 import type { HttpClient } from "src/server/security/safe-fetch"
+import { isLinkedInUrl } from "./linkedin"
 
 /**
  * Tailoring a CV for one offer of the apply list, as a background task. The steps the run has
@@ -37,11 +38,24 @@ export type TailorTaskState = {
 /** How long a task waits when the person's hourly cap of offer pages read is spent. */
 const DEFER_MS = 60 * 60_000
 
-/** Queues the tailoring for one offer; a waiting or running task for the same offer is reused. */
+/**
+ * Queues the tailoring for one offer; a waiting or running task for the same offer is reused. Two
+ * calls at once (a double click, two tabs) wait for each other on a lock for the person and offer,
+ * so the second finds the first's task.
+ */
 export async function enqueueCvTailor(
   input: { userId: number; jobId: string; locale: CvLanguage },
   client: Writer = db
 ): Promise<{ taskId: string; reused: boolean }> {
+  if ("$transaction" in client) return client.$transaction((tx) => enqueueIn(tx, input))
+  return enqueueIn(client, input)
+}
+
+async function enqueueIn(
+  client: Prisma.TransactionClient,
+  input: { userId: number; jobId: string; locale: CvLanguage }
+): Promise<{ taskId: string; reused: boolean }> {
+  await client.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`${CV_TAILOR}:${input.userId}:${input.jobId}`}))`
   const open = await client.backgroundTask.findFirst({
     where: {
       type: CV_TAILOR,
@@ -108,6 +122,14 @@ export async function runCvTailor(
   if (written) return
 
   const job = await db.job.findUnique({ where: { id: jobId }, select: { originalUrl: true } })
+  if (job && isLinkedInUrl(job.originalUrl)) {
+    // LinkedIn is never read in the background: only the text the person pasted is used
+    const saved = await db.userOffer.findUnique({
+      where: { userId_jobId: { userId, jobId } },
+      select: { text: true },
+    })
+    if (!saved?.text) throw new Error("needs-text")
+  }
   if (job && readOnlyWhenTailoring(job.originalUrl)) {
     const saved = await db.userOffer.findUnique({
       where: { userId_jobId: { userId, jobId } },
@@ -163,6 +185,20 @@ export function registerCvTailor(deps: TailorDeps = {}): void {
   )
 }
 
+function stateOf(task: {
+  id: string
+  status: string
+  payload: Prisma.JsonValue
+  lastError: string | null
+}): TailorTaskState | null {
+  const steps = stepsOf(task.payload)
+  if (task.status === "PENDING") return { state: "waiting", steps, error: null, taskId: task.id }
+  if (task.status === "RUNNING") return { state: "running", steps, error: null, taskId: task.id }
+  if (task.status === "DEAD")
+    return { state: "failed", steps, error: task.lastError, taskId: task.id }
+  return null
+}
+
 /** The newest tailoring task for the offer, as the list shows it; null when it succeeded or none. */
 export async function tailorTaskState(
   userId: number,
@@ -178,11 +214,27 @@ export async function tailorTaskState(
     },
     orderBy: { createdAt: "desc" },
   })
-  if (!task) return null
-  const steps = stepsOf(task.payload)
-  if (task.status === "PENDING") return { state: "waiting", steps, error: null, taskId: task.id }
-  if (task.status === "RUNNING") return { state: "running", steps, error: null, taskId: task.id }
-  if (task.status === "DEAD")
-    return { state: "failed", steps, error: task.lastError, taskId: task.id }
-  return null
+  return task ? stateOf(task) : null
+}
+
+/** tailorTaskState for several offers in one query; an offer whose newest task succeeded is absent. */
+export async function tailorTaskStates(
+  userId: number,
+  jobIds: string[]
+): Promise<Map<string, TailorTaskState>> {
+  const wanted = new Set(jobIds)
+  const tasks = await db.backgroundTask.findMany({
+    where: { type: CV_TAILOR, AND: [{ payload: { path: ["userId"], equals: userId } }] },
+    orderBy: { createdAt: "desc" },
+  })
+  const states = new Map<string, TailorTaskState>()
+  const seen = new Set<string>()
+  for (const task of tasks) {
+    const payload = parsePayload(task.payload)
+    if (!payload || !wanted.has(payload.jobId) || seen.has(payload.jobId)) continue
+    seen.add(payload.jobId)
+    const state = stateOf(task)
+    if (state) states.set(payload.jobId, state)
+  }
+  return states
 }

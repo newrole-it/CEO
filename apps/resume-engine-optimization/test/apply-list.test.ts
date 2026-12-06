@@ -266,3 +266,103 @@ test("listApplyList states", async () => {
   assert.equal(rows.get(ready)?.cvId, cv.id)
   assert.equal(rows.get(needsText)?.state, "needs-text")
 })
+
+test("two LinkedIn shapes of one offer are one offer and one task", async () => {
+  const user = await makeUser()
+  const id = `${Date.now()}${counter}`
+  const card = { company: `Shape ${stamp}`, title: "Data Engineer", text: "Duties. ".repeat(40) }
+  const answers = await addToApplyList(
+    user.id,
+    [
+      { url: `https://www.linkedin.com/jobs/view/${id}/`, ...card },
+      {
+        url: `https://www.linkedin.com/jobs/search/?currentJobId=${id}&keywords=${stamp}`,
+        ...card,
+      },
+    ],
+    "pl"
+  )
+  assert.deepEqual(
+    answers.map((answer) => answer.code),
+    ["queued", "queued"]
+  )
+  assert.equal(answers[0].jobId, answers[1].jobId)
+  assert.equal(await db.userOffer.count({ where: { userId: user.id } }), 1)
+  assert.equal((await tasksOf(user.id)).length, 1)
+})
+
+test("tailorAnyway never queues a LinkedIn offer without text", async () => {
+  const user = await makeUser()
+  const [answer] = await addToApplyList(
+    user.id,
+    [
+      {
+        url: `https://www.linkedin.com/jobs/view/${Date.now()}${stamp}-n/`,
+        company: `Ln ${stamp}`,
+        title: "Dev",
+      },
+    ],
+    "pl"
+  )
+  assert.equal(answer.code, "needs-text")
+  assert.deepEqual(await tailorAnyway(user.id, answer.jobId!, "pl"), { code: "needs-text" })
+  assert.equal((await tasksOf(user.id)).length, 0)
+})
+
+test("two adds at once make one task", async () => {
+  const user = await makeUser()
+  const item = {
+    url: `https://justjoin.it/job-offer/${stamp}-race`,
+    company: `Race ${stamp}`,
+    title: "Backend Developer",
+  }
+  const [one, two] = await Promise.all([
+    addToApplyList(user.id, [item], "pl"),
+    addToApplyList(user.id, [item], "pl"),
+  ])
+  assert.equal(one[0].code, "queued")
+  assert.equal(two[0].code, "queued")
+  assert.equal(await db.userOffer.count({ where: { userId: user.id } }), 1)
+  assert.equal((await tasksOf(user.id)).length, 1)
+})
+
+test("a row whose CV was deleted is idle, and tailorAnyway queues it", async () => {
+  const user = await makeUser()
+  const item = {
+    url: `https://justjoin.it/job-offer/${stamp}-idle`,
+    company: `Idle ${stamp}`,
+    title: "Backend Developer",
+  }
+  const [answer] = await addToApplyList(user.id, [item], "pl")
+  const cv = await makeCv(user.id, answer.jobId!, item.company, item.title)
+  await db.backgroundTask.updateMany({
+    where: { type: CV_TAILOR, AND: [{ payload: { path: ["userId"], equals: user.id } }] },
+    data: { status: "SUCCEEDED" },
+  })
+  assert.equal((await listApplyList(user.id))[0].state, "ready")
+  await db.cvDocument.delete({ where: { id: cv.id } })
+  assert.equal((await listApplyList(user.id))[0].state, "idle")
+  assert.deepEqual(await tailorAnyway(user.id, answer.jobId!, "pl"), { code: "queued" })
+  assert.equal((await listApplyList(user.id))[0].state, "waiting")
+})
+
+test("a failed task is queued again on the next add, and the first date is kept", async () => {
+  const user = await makeUser()
+  const item = {
+    url: `https://justjoin.it/job-offer/${stamp}-retry`,
+    company: `Retry ${stamp}`,
+    title: "Backend Developer",
+  }
+  const [first] = await addToApplyList(user.id, [item], "pl")
+  const key = { userId_jobId: { userId: user.id, jobId: first.jobId! } }
+  const at = (await db.userOffer.findUniqueOrThrow({ where: key })).applyListAt
+  await db.backgroundTask.updateMany({
+    where: { type: CV_TAILOR, AND: [{ payload: { path: ["userId"], equals: user.id } }] },
+    data: { status: "DEAD", lastError: "no-base" },
+  })
+  const [again] = await addToApplyList(user.id, [item], "pl")
+  assert.equal(again.code, "queued")
+  assert.equal((await tasksOf(user.id)).length, 2)
+  assert.equal((await listApplyList(user.id))[0].state, "waiting")
+  assert.deepEqual((await db.userOffer.findUniqueOrThrow({ where: key })).applyListAt, at)
+})

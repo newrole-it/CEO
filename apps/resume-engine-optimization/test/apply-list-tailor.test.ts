@@ -203,3 +203,39 @@ test("a run on the task row starts with no steps of an earlier try", async () =>
   assert.ok(Array.isArray(steps) && steps.length >= 1)
   assert.ok(!steps.some((step) => step.id === "old-step"))
 })
+
+test("a LinkedIn offer without the person's text is never read by the task", async () => {
+  const user = await makeUser()
+  const job = await makeJob("www.linkedin.com/jobs/view")
+  await assert.rejects(
+    runCvTailor({ userId: user.id, jobId: job.id, locale: "pl" }, { llm: fakeLlm(tailorReply) }),
+    { message: "needs-text" }
+  )
+  await db.userOffer.create({
+    data: {
+      userId: user.id,
+      jobId: job.id,
+      text: "Pasted text. ".repeat(30),
+      textOrigin: "pasted",
+    },
+  })
+  await assert.rejects(
+    runCvTailor({ userId: user.id, jobId: job.id, locale: "pl" }, { llm: fakeLlm(tailorReply) }),
+    (error: Error) => error.message !== "needs-text"
+  )
+})
+
+test("two enqueues at once make one task", async () => {
+  const user = await makeUser()
+  const job = await makeJob()
+  const input = { userId: user.id, jobId: job.id, locale: "pl" as const }
+  const [one, two] = await Promise.all([enqueueCvTailor(input), enqueueCvTailor(input)])
+  taskIds.push(one.taskId, two.taskId)
+  assert.equal(one.taskId, two.taskId)
+  assert.equal(
+    await db.backgroundTask.count({
+      where: { type: CV_TAILOR, payload: { path: ["jobId"], equals: job.id } },
+    }),
+    1
+  )
+})
