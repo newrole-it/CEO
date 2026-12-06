@@ -750,3 +750,78 @@ describe("lib/offer-notice.js in a browser that is not Polish", () => {
     )
   })
 })
+
+describe("Easy Apply: the CV next to the dialog", () => {
+  const dialogHtml = readFileSync(join(__dirname, "fixtures", "linkedin-easyapply.html"), "utf8")
+  const CV = { id: "c1", path: "/cv/c1", matchPath: "/offers/j1/match", summary: null }
+  const OFFER = { jobId: "j1", company: "Acme", title: "Java Developer", path: "/offers/j1" }
+  const NONE = { applied: null, sameCompany: [] }
+  const dialog = () => document.querySelector<HTMLElement>("[role=dialog].jobs-easy-apply-modal")
+  const easy = () => document.querySelector<HTMLElement>("[data-newrole='easy']")
+  const download = () => shadow?.querySelector("button") as HTMLButtonElement | null
+
+  function handler(cv: unknown, seen: Message[] = []): Handler {
+    return (message) => {
+      seen.push(message)
+      if (message.type === "config") return CONNECTED
+      if (message.type === "offerStatus") return { ok: true, data: NONE }
+      if (message.type === "offerFit") return { ok: true, data: { offer: OFFER, cv, run: null } }
+      if (message.type === "cv") {
+        return {
+          ok: true,
+          data: { base64: btoa("%PDF"), name: "Jan_CV.pdf", type: "application/pdf" },
+        }
+      }
+      return { ok: true }
+    }
+  }
+
+  beforeEach(() => {
+    vi.spyOn(navigator, "language", "get").mockReturnValue("en-GB")
+    setPage("Java Developer - Acme", posting("Acme", "Java Developer") + dialogHtml)
+  })
+
+  it("offers the offer's CV beside the open dialog and leaves the dialog alone", async () => {
+    const before = dialog()!.outerHTML
+    const seen: Message[] = []
+    const created = vi.fn(() => "blob:nr-2")
+    const revoked = vi.fn()
+    ;(URL as unknown as { createObjectURL: unknown }).createObjectURL = created
+    ;(URL as unknown as { revokeObjectURL: unknown }).revokeObjectURL = revoked
+    const clicked: HTMLAnchorElement[] = []
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
+      this: HTMLAnchorElement
+    ) {
+      clicked.push(this)
+    })
+    await load(handler(CV, seen))
+    expect(easy()).not.toBeNull()
+    expect(dialog()!.contains(easy())).toBe(false)
+    expect(easy()!.style.display).not.toBe("none")
+    expect(download()?.textContent).toBe("Download CV")
+    download()!.click()
+    await flush()
+    expect(seen.filter((m) => m.type === "cv")).toEqual([{ type: "cv", id: "c1" }])
+    expect(clicked.map((a) => a.download)).toEqual(["Jan_CV.pdf"])
+    expect(revoked).toHaveBeenCalledWith("blob:nr-2")
+    expect(dialog()!.outerHTML).toBe(before)
+  })
+
+  it("shows nothing when the offer has no CV, and hides when the dialog closes", async () => {
+    await load(handler(null))
+    expect(easy()).toBeNull()
+    document.body.querySelectorAll("[data-newrole='easy']").forEach((n) => n.remove())
+    await load(handler(CV))
+    expect(easy()!.style.display).not.toBe("none")
+    dialog()!.remove()
+    await rescan()
+    expect(easy()!.style.display).toBe("none")
+  })
+
+  it("says so when the CV does not come", async () => {
+    await load((message) => (message.type === "cv" ? { ok: false } : handler(CV)(message)))
+    download()!.click()
+    await flush()
+    expect(shadow?.textContent).toContain("The CV could not be downloaded. Try again.")
+  })
+})

@@ -238,3 +238,153 @@ describe("theprotocol adapter", () => {
     expect(adapterFor(new URL("https://example.com/filtry/x"))).toBeNull()
   })
 })
+
+describe("linkedin adapter", () => {
+  const LI = "https://www.linkedin.com/jobs/search-results/?currentJobId=4492943331&keywords=x"
+  const page = readFileSync(join(__dirname, "fixtures", "linkedin-list.html"), "utf8")
+  const OPEN = "https://www.linkedin.com/jobs/view/4492943331/"
+  const box = () => document.querySelector<HTMLElement>("[data-testid=expandable-text-box]")!
+  const bar = () => document.querySelector<HTMLButtonElement>("[data-nr-bar]")!
+  const labels = () =>
+    [...document.querySelectorAll("[data-nr-pick-label]")].map((n) => n.textContent)
+  const needsText = (m: { items: { url: string }[] }) => ({
+    ok: true,
+    data: { results: m.items.map((item) => ({ url: item.url, code: "needs-text" })) },
+  })
+  const answer = (code: string) => (message: { type: string; items?: { url: string }[] }) =>
+    message.type === "applyAdd"
+      ? needsText(message as { items: { url: string }[] })
+      : { ok: true, data: { code } }
+  const texts = (send: ReturnType<typeof vi.fn>) =>
+    send.mock.calls
+      .map((c) => c[0] as { type: string; url: string; text: string })
+      .filter((m) => m.type === "applyText")
+  const tickOpen = () => {
+    const card = adapterFor(new URL(LI))!
+      .cards(document)
+      .find((c) => c.url === OPEN)!
+    card.el.querySelector<HTMLInputElement>("[data-nr-pick]")!.click()
+  }
+
+  beforeEach(() => {
+    document.body.innerHTML = page.slice(page.indexOf("<body"), page.indexOf("</body>"))
+  })
+
+  it("cards carry canonical URLs", () => {
+    const cards = adapterFor(new URL(LI))!.cards(document)
+    expect(adapterFor(new URL(LI))?.id).toBe("linkedin")
+    expect(cards).toHaveLength(25)
+    for (const card of cards)
+      expect(card.url).toMatch(/^https:\/\/www\.linkedin\.com\/jobs\/view\/\d+\/$/)
+    expect(new Set(cards.map((card) => card.url)).size).toBe(25)
+    expect(cards[0]).toMatchObject({ url: OPEN, title: "GenAI Architect", company: "Xebia" })
+    expect(adapterFor(new URL("https://www.linkedin.com/in/jan-kowalski/"))).toBeNull()
+  })
+
+  it("reads the open offer from the pane, whole, without the show-more button", () => {
+    const offer = adapterFor(new URL(LI))!.openOffer!(document)!
+    expect(offer).toMatchObject({
+      url: OPEN,
+      title: "GenAI Architect",
+      company: "Xebia",
+      whole: true,
+    })
+    expect(offer.text.startsWith("Xebia is a global AI-first")).toBe(true)
+    expect(offer.text).toContain("Recruitment Process:")
+    expect(offer.text).not.toContain("więcej")
+    expect(offer.text.length).toBeGreaterThan(3000)
+    expect(offer.text.length).toBeLessThanOrEqual(60000)
+  })
+
+  it("the open offer's text goes to the app when whole", async () => {
+    const send = vi.fn(async (m: { type: string }) => answer("queued")(m))
+    startPick({ href: LI, send })
+    tickOpen()
+    bar().click()
+    await vi.waitFor(() => expect(texts(send)).toHaveLength(1))
+    const sent = texts(send)[0] as unknown as Record<string, unknown>
+    expect(sent.url).toBe(OPEN)
+    expect(sent.text).toBe(adapterFor(new URL(LI))!.openOffer!(document)!.text)
+    expect(sent.locale).toBe("en")
+    await vi.waitFor(() => expect(labels()).toContain(COPY.en["pick.code.queued"]))
+    await flush()
+    await flush()
+    expect(texts(send)).toHaveLength(1)
+  })
+
+  it("does not send the text of an offer that was not ticked", async () => {
+    const send = vi.fn(async (m: { type: string }) => answer("queued")(m))
+    startPick({ href: LI, send })
+    const other = adapterFor(new URL(LI))!.cards(document)[1]
+    other.el.querySelector<HTMLInputElement>("[data-nr-pick]")!.click()
+    bar().click()
+    await vi.waitFor(() => expect(labels()).toHaveLength(1))
+    await flush()
+    expect(texts(send)).toHaveLength(0)
+  })
+
+  it("a collapsed description is not sent; the card says to expand it", async () => {
+    const short = "Xebia is a global AI-first engineering partner."
+    for (const text of [short, `${short.repeat(8)} …`]) {
+      document.body.innerHTML = page.slice(page.indexOf("<body"), page.indexOf("</body>"))
+      const el = box()
+      const button = el.querySelector("[data-testid=expandable-text-button]")!
+      el.textContent = text
+      el.appendChild(button)
+      expect(adapterFor(new URL(LI))!.openOffer!(document)!.whole).toBe(false)
+      const send = vi.fn(async (m: { type: string }) => answer("queued")(m))
+      startPick({ href: LI, send })
+      tickOpen()
+      bar().click()
+      await vi.waitFor(() => expect(labels()).toContain(COPY.en["pick.expand"]))
+      expect(texts(send)).toHaveLength(0)
+    }
+  })
+
+  it("sends the text once the person expands the description", async () => {
+    const full = box().cloneNode(true) as HTMLElement
+    const el = box()
+    const button = el.querySelector("[data-testid=expandable-text-button]")!
+    el.textContent = "Short teaser text …"
+    el.appendChild(button)
+    const send = vi.fn(async (m: { type: string }) => answer("ready")(m))
+    startPick({ href: LI, send })
+    tickOpen()
+    bar().click()
+    await vi.waitFor(() => expect(labels()).toContain(COPY.en["pick.expand"]))
+    el.replaceWith(full)
+    await flush()
+    await vi.waitFor(() => expect(texts(send)).toHaveLength(1))
+    await vi.waitFor(() => expect(labels()).toContain(COPY.en["pick.code.ready"]))
+  })
+
+  it("nothing on linkedin is clicked", async () => {
+    const own = (node: unknown) =>
+      node instanceof Element &&
+      (node.hasAttribute("data-nr-pick") || node.hasAttribute("data-nr-bar"))
+    const clicks: unknown[] = []
+    const events: unknown[] = []
+    const click = HTMLElement.prototype.click
+    const dispatch = EventTarget.prototype.dispatchEvent
+    vi.spyOn(HTMLElement.prototype, "click").mockImplementation(function (this: HTMLElement) {
+      clicks.push(this)
+      return click.call(this)
+    })
+    vi.spyOn(EventTarget.prototype, "dispatchEvent").mockImplementation(function (
+      this: EventTarget,
+      event: Event
+    ) {
+      events.push(this)
+      return dispatch.call(this, event)
+    })
+    const send = vi.fn(async (m: { type: string }) => answer("queued")(m))
+    startPick({ href: LI, send })
+    tickOpen()
+    bar().click()
+    await vi.waitFor(() => expect(texts(send)).toHaveLength(1))
+    await flush()
+    expect(clicks.length).toBeGreaterThan(0)
+    expect(clicks.filter((node) => !own(node))).toEqual([])
+    expect(events.filter((node) => !own(node))).toEqual([])
+  })
+})

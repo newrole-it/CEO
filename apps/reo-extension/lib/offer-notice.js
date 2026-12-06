@@ -10,6 +10,7 @@ import { errorKey, localeOf, translator } from "./copy.js"
 import { offerKey, readOffer, statusText } from "./offer.js"
 import { formatDate } from "./i18n.js"
 import { adapterFor } from "./boards/index.js"
+import { downloadCv } from "./download.js"
 import { element, send, session } from "./page.js"
 
 export function startOffer(options = {}) {
@@ -144,6 +145,70 @@ export function startOffer(options = {}) {
     shadow.append(panel)
     document.documentElement.append(host)
     ui.host = host
+  }
+
+  // -------------------------------------------------------------------- Easy Apply
+
+  /** LinkedIn's Easy Apply dialog (test/fixtures/linkedin-easyapply.html). Only found, never touched. */
+  const EASY_DIALOG = "[role='dialog'].jobs-easy-apply-modal"
+  const easy = { host: null, note: null, busy: false }
+  /** The host is placed beside the dialog; inside it the panel is not pinned to the corner. */
+  const EASY_STYLE = `${STYLE} .panel { position: static; right: auto; top: auto; width: auto; max-width: none; }`
+
+  function ensureEasy() {
+    if (easy.host) return
+    const host = document.createElement("div")
+    host.setAttribute("data-newrole", "easy")
+    const shadow = host.attachShadow({ mode: "closed" })
+    try {
+      const sheet = new CSSStyleSheet()
+      sheet.replaceSync(EASY_STYLE)
+      shadow.adoptedStyleSheets = [sheet]
+    } catch (_error) {
+      shadow.append(element("style", "", EASY_STYLE))
+    }
+    const panel = element("div", "panel")
+    panel.setAttribute("role", "status")
+    panel.setAttribute("aria-label", "newrole.it")
+    easy.note = element("div", "err")
+    easy.note.hidden = true
+    const button = element("button", "btn", t("easy.download"))
+    button.type = "button"
+    button.addEventListener("click", async () => {
+      const id = state.fit?.cv?.id
+      if (!id || easy.busy) return
+      easy.busy = true
+      easy.note.hidden = true
+      const result = await downloadCv(id, ({ type, ...rest }) => send(type, rest), document)
+      easy.busy = false
+      if (!result.ok) {
+        easy.note.textContent = t("easy.failed")
+        easy.note.hidden = false
+      }
+    })
+    panel.append(element("div", "head brand", "newrole.it"), button, easy.note)
+    shadow.append(panel)
+    document.documentElement.append(host)
+    easy.host = host
+  }
+
+  /**
+   * "Download CV" for the open offer next to an open Easy Apply dialog, as an element of its own
+   * outside the dialog, so the person can attach the file there. Nothing in the dialog is touched.
+   */
+  function syncEasy() {
+    const dialog = document.querySelector(EASY_DIALOG)
+    if (!dialog || !state.fit?.cv?.id) {
+      if (easy.host && easy.host.style.display !== "none") easy.host.style.display = "none"
+      return
+    }
+    ensureEasy()
+    const box = dialog.getBoundingClientRect()
+    const left = `${Math.max(8, Math.min(box.right + 12, window.innerWidth - 232))}px`
+    const top = `${Math.max(8, box.top)}px`
+    const style = easy.host.style
+    style.cssText = `position:fixed;z-index:2147483647;left:${left};top:${top};width:220px`
+    if (style.display === "none") style.display = ""
   }
 
   function chip(application) {
@@ -354,6 +419,11 @@ export function startOffer(options = {}) {
   }
 
   function render() {
+    renderPanel()
+    syncEasy()
+  }
+
+  function renderPanel() {
     const applied = state.data?.applied
     const others = state.data?.sameCompany ?? []
     const fit = fitShown()
@@ -424,6 +494,11 @@ export function startOffer(options = {}) {
   }
 
   function scan() {
+    scanOffer()
+    syncEasy()
+  }
+
+  function scanOffer() {
     if (location.href !== state.href) {
       // Single-page navigation: a new offer, or none.
       state.href = location.href

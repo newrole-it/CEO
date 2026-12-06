@@ -18,18 +18,28 @@ function defaultSend(message) {
 export function startPick({ doc = document, send = defaultSend, href } = {}) {
   const locale = localeOf(navigator.language)
   const t = translator(locale)
-  let adapter = null
-  try {
-    adapter = adapterFor(new URL(href ?? doc.location.href))
-  } catch (_error) {
-    adapter = null
+  /** The board of the address now; LinkedIn moves between pages without a load, so asked again. */
+  const boardNow = () => {
+    try {
+      return adapterFor(new URL(href ?? doc.location.href))
+    } catch (_error) {
+      return null
+    }
   }
-  if (!adapter || !doc.body) return null
+  let adapter = boardNow()
+  const onLinkedIn = /(^|\.)linkedin\.com$/.test(doc.location?.hostname ?? "")
+  if ((!adapter && !onLinkedIn) || !doc.body) return null
 
   /** Ticked offers by URL, for the life of the tab. */
   const ticks = new Map()
   const handled = new WeakSet()
   const boxes = new Map()
+  /** Offers the app has but without a text: their text comes from the pane the person opens. */
+  const needText = new Set()
+  /** The offer open in the pane last time, and the one whose text was already sent from it. */
+  let lastOpen = null
+  let triedUrl = null
+  let reading = false
   let sending = false
 
   const bar = doc.createElement("button")
@@ -97,12 +107,60 @@ export function startPick({ doc = document, send = defaultSend, href } = {}) {
   }
 
   function scan() {
-    for (const card of adapter.cards(doc)) decorate(card)
+    adapter = boardNow()
+    if (adapter) for (const card of adapter.cards(doc)) decorate(card)
     renderBar()
+    void readOpen()
   }
 
   function mark(url, text) {
+    if (!adapter) return
     for (const card of adapter.cards(doc)) if (card.url === url) label(card.el, text)
+  }
+
+  /**
+   * An offer on the list without a text, open in the pane the person opened themselves: its text
+   * goes to the app when the pane shows it whole, else the card asks to expand it. Only reads.
+   */
+  async function readOpen() {
+    if (!adapter?.openOffer || reading || needText.size === 0) return
+    let offer = null
+    try {
+      offer = adapter.openOffer(doc)
+    } catch (_error) {
+      offer = null
+    }
+    if (offer?.url !== lastOpen) {
+      lastOpen = offer?.url ?? null
+      triedUrl = null
+    }
+    if (!offer || !needText.has(offer.url)) return
+    if (!offer.whole) {
+      mark(offer.url, t("pick.expand"))
+      return
+    }
+    if (triedUrl === offer.url) return
+    triedUrl = offer.url
+    reading = true
+    try {
+      let code = null
+      try {
+        const reply = await send({ type: "applyText", locale, url: offer.url, text: offer.text })
+        code = reply?.ok ? reply.data?.code : null
+      } catch (_error) {
+        code = null
+      }
+      if (code === "queued" || code === "ready") {
+        needText.delete(offer.url)
+        mark(offer.url, t(`pick.code.${code}`))
+      } else if (code === "too-short" || code === "not-on-list") {
+        mark(offer.url, t(`pick.code.${code}`))
+      } else {
+        mark(offer.url, t("pick.limited"))
+      }
+    } finally {
+      reading = false
+    }
   }
 
   bar.addEventListener("click", async () => {
@@ -135,6 +193,8 @@ export function startPick({ doc = document, send = defaultSend, href } = {}) {
             continue
           }
           mark(result.url, t(`pick.code.${result.code}`))
+          if (result.code === "needs-text") needText.add(result.url)
+          else needText.delete(result.url)
           ticks.delete(result.url)
           const box = boxes.get(result.url)
           if (box) box.checked = false
@@ -144,6 +204,7 @@ export function startPick({ doc = document, send = defaultSend, href } = {}) {
       sending = false
       renderBar()
     }
+    void readOpen()
   })
 
   let timer = null

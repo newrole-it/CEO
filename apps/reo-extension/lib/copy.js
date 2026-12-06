@@ -301,6 +301,11 @@ const pl = {
   "pick.code.applied": "Już aplikowano",
   "pick.code.invalid": "Nie udało się dodać tej oferty",
   "pick.limited": "Nie udało się dodać ofert. Spróbuj ponownie.",
+  "pick.expand": "Rozwiń cały opis oferty, żeby dodać jej treść",
+  "pick.code.too-short": "Opis jest za krótki, żeby go dodać",
+  "pick.code.not-on-list": "Tej oferty nie ma na liście",
+  "easy.download": "Pobierz CV",
+  "easy.failed": "Nie udało się pobrać CV. Spróbuj ponownie.",
 }
 
 /** @type {Record<keyof typeof pl, string>} */
@@ -599,6 +604,11 @@ const en = {
   "pick.code.applied": "Already applied",
   "pick.code.invalid": "This offer could not be added",
   "pick.limited": "The offers could not be added. Try again.",
+  "pick.expand": "Expand the whole description to add the offer text",
+  "pick.code.too-short": "The description is too short to add",
+  "pick.code.not-on-list": "This offer is not on the list",
+  "easy.download": "Download CV",
+  "easy.failed": "The CV could not be downloaded. Try again.",
 }
 
 export const COPY = { pl, en }

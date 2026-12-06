@@ -12,10 +12,10 @@
  * @property {(doc: Document) => Element | null} [applyButton]
  */
 import { justjoin } from "./justjoin.js"
+import { linkedin } from "./linkedin.js"
 import { theprotocol } from "./theprotocol.js"
 
-/** Task 8 appends the other boards. */
-export const ADAPTERS = [justjoin, theprotocol]
+export const ADAPTERS = [justjoin, theprotocol, linkedin]
 
 /** @param {URL} url @returns {Adapter | null} */
 export function adapterFor(url) {
