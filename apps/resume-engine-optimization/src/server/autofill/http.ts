@@ -91,6 +91,8 @@ export const FormFieldSchema = z.object({
 export const FillBodySchema = z.object({
   page: PageSchema,
   fields: z.array(FormFieldSchema).max(LIMITS.fields),
+  /** The offer the person came from: its CV goes in the file field */
+  jobHint: z.string().trim().max(64).optional(),
 })
 
 export const SubmittedBodySchema = z.object({

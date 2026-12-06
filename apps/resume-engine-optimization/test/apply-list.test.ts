@@ -10,6 +10,9 @@ import {
   setApplyText,
   tailorAnyway,
 } from "../src/server/apply-list/service"
+import { createApiToken } from "../src/server/auth/api-tokens"
+import { cvOfListedOffer, cvOfOwnOffer } from "../src/server/apply-list/service"
+import { DELETE, GET, POST } from "../src/app/api/ext/apply-list/route"
 import { CV_TAILOR } from "../src/server/queue/enqueue"
 
 /**
@@ -365,4 +368,84 @@ test("a failed task is queued again on the next add, and the first date is kept"
   assert.equal((await tasksOf(user.id)).length, 2)
   assert.equal((await listApplyList(user.id))[0].state, "waiting")
   assert.deepEqual((await db.userOffer.findUniqueOrThrow({ where: key })).applyListAt, at)
+})
+
+async function call(
+  handler: (request: Request) => Promise<Response>,
+  token: string,
+  method: string,
+  path = "",
+  body?: unknown
+) {
+  const response = await handler(
+    new Request(`http://127.0.0.1:43123/api/ext/apply-list${path}`, {
+      method,
+      headers: { authorization: `Bearer ${token}` },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    })
+  )
+  return { status: response.status, json: (await response.json()) as Record<string, unknown> }
+}
+
+test("routes: 26 items are refused, a list is read, an offer is taken off", async () => {
+  const user = await makeUser()
+  const { token } = await createApiToken(user.id, "test")
+  const item = (n: number) => ({
+    url: `https://justjoin.it/job-offer/${stamp}-r${n}`,
+    company: `Acme ${stamp}`,
+    title: `Dev ${n}`,
+  })
+  const tooMany = await call(POST, token, "POST", "", {
+    items: Array.from({ length: 26 }, (_, n) => item(n)),
+    locale: "pl",
+  })
+  assert.equal(tooMany.status, 400)
+  assert.equal((await tasksOf(user.id)).length, 0)
+
+  const added = await call(POST, token, "POST", "", { items: [item(1)], locale: "pl" })
+  assert.equal(added.status, 200)
+  const [result] = added.json.results as { code: string; jobId: string }[]
+  assert.equal(result.code, "queued")
+
+  const listed = await call(GET, token, "GET")
+  const rows = listed.json.rows as { jobId: string }[]
+  assert.deepEqual(
+    rows.map((row) => row.jobId),
+    [result.jobId]
+  )
+
+  const removed = await call(DELETE, token, "DELETE", `?jobId=${result.jobId}`)
+  assert.deepEqual(removed.json, { ok: true })
+  assert.equal(((await call(GET, token, "GET")).json.rows as unknown[]).length, 0)
+
+  assert.equal((await call(GET, "nr_wrong", "GET")).status, 401)
+})
+
+test("the form's CV: an own offer's by jobHint, never another person's", async () => {
+  const mine = await makeUser()
+  const other = await makeUser()
+  const job = await makeJob(`Acme ${stamp}`, "Backend Developer")
+  await db.userOffer.create({ data: { userId: mine.id, jobId: job.id } })
+  const cv = await makeCv(mine.id, job.id, `Acme ${stamp}`, "Backend Developer")
+  assert.equal((await cvOfOwnOffer(mine.id, job.id))?.id, cv.id)
+  assert.equal(await cvOfOwnOffer(other.id, job.id), null)
+  assert.equal(await cvOfOwnOffer(mine.id, "no-such-job"), null)
+})
+
+test("the form's CV: a listed offer's by company and title on another address", async () => {
+  const user = await makeUser()
+  const job = await makeJob(`Beta ${stamp}`, "Data Engineer")
+  await db.userOffer.create({ data: { userId: user.id, jobId: job.id, applyListAt: new Date() } })
+  const cv = await makeCv(user.id, job.id, `Beta ${stamp}`, "Data Engineer")
+  const page = {
+    url: "https://jobs.lever.co/other-host/abc/apply",
+    company: `Beta ${stamp}`,
+    title: "Data Engineer",
+  }
+  const found = await cvOfListedOffer(user.id, page)
+  assert.equal(found?.id, cv.id)
+  assert.deepEqual(found?.offer, { company: `Beta ${stamp}`, title: "Data Engineer" })
+  // Off the list, the offer's CV is no longer offered by name.
+  await removeFromApplyList(user.id, job.id)
+  assert.equal(await cvOfListedOffer(user.id, page), null)
 })

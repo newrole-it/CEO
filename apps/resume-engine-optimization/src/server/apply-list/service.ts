@@ -59,6 +59,7 @@ async function jobForUrl(url: string): Promise<KnownJob | null> {
 
 type TailoredCv = {
   id: string
+  docTitle: string
   jobId: string
   company: string
   title: string
@@ -68,17 +69,18 @@ type TailoredCv = {
 }
 
 /** The person's tailored CVs that name a company and a role, loaded once for many offers. */
-async function loadTailoredCvs(userId: number): Promise<TailoredCv[]> {
+async function loadTailoredCvs(userId: number, jobIds?: string[]): Promise<TailoredCv[]> {
   const cvs = await db.cvDocument.findMany({
     where: {
       userId,
       docType: "CV",
-      jobId: { not: null },
+      jobId: jobIds ? { in: jobIds } : { not: null },
       targetCompany: { not: null },
       targetTitle: { not: null },
     },
     select: {
       id: true,
+      title: true,
       jobId: true,
       targetCompany: true,
       targetTitle: true,
@@ -88,6 +90,7 @@ async function loadTailoredCvs(userId: number): Promise<TailoredCv[]> {
   })
   return cvs.map((cv) => ({
     id: cv.id,
+    docTitle: cv.title,
     jobId: cv.jobId!,
     company: cv.targetCompany!,
     title: cv.targetTitle!,
@@ -340,4 +343,50 @@ export async function listApplyList(userId: number): Promise<ApplyRow[]> {
     } else rows.push({ ...base, state: "idle" })
   }
   return rows
+}
+
+export type FormCv = { id: string; title: string; offer: { company: string; title: string } }
+
+/** The CV written for an offer the person has, for the form's file field; null for any other id. */
+export async function cvOfOwnOffer(userId: number, jobId: string): Promise<FormCv | null> {
+  const offer = await db.userOffer.findUnique({
+    where: { userId_jobId: { userId, jobId } },
+    select: { job: { select: knownSelect } },
+  })
+  if (!offer) return null
+  const cv = await db.cvDocument.findFirst({
+    where: { userId, jobId, docType: "CV" },
+    select: { id: true, title: true },
+  })
+  return cv ? { ...cv, offer: { company: offer.job.company.name, title: offer.job.title } } : null
+}
+
+/**
+ * A form on an employer's own page for an offer the person ticked on a board: the CV tailored
+ * for the listed offer of the same company and role.
+ */
+export async function cvOfListedOffer(
+  userId: number,
+  page: { url: string; company?: string | null; title?: string | null }
+): Promise<FormCv | null> {
+  if (!page.company || !page.title) return null
+  const listed = await db.userOffer.findMany({
+    where: { userId, applyListAt: { not: null } },
+    select: { jobId: true },
+  })
+  if (!listed.length) return null
+  const cvs = await loadTailoredCvs(
+    userId,
+    listed.map((offer) => offer.jobId)
+  )
+  if (!cvs.length) return null
+  const map = await companyMapFor([page.company, ...cvs.map((cv) => cv.company)])
+  const { applied } = matchOffer(
+    cvs,
+    { url: page.url, company: page.company, title: page.title },
+    map
+  )
+  if (!applied) return null
+  const { row } = applied
+  return { id: row.id, title: row.docTitle, offer: { company: row.company, title: row.title } }
 }
