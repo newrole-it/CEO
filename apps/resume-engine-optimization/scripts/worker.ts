@@ -1,5 +1,6 @@
 import "../mcp/env"
 import { CV_TAILOR, TAILOR_SLOTS } from "../src/server/queue/enqueue"
+import { registerCvTailor } from "../src/server/apply-list/tailor-task"
 import { requeueInFlight, workerLoop } from "../src/server/queue/worker"
 
 /**
@@ -7,6 +8,7 @@ import { requeueInFlight, workerLoop } from "../src/server/queue/worker"
  * runs with TAILOR_WORKER=external. Runs TAILOR_SLOTS loops for CV_TAILOR with the handlers that
  * are registered, and stops on SIGINT/SIGTERM.
  */
+registerCvTailor()
 const signal = { stopped: false }
 const stop = (kind: NodeJS.Signals) => {
   if (signal.stopped) return

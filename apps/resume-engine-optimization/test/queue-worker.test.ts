@@ -29,9 +29,11 @@ async function makeTask(type: string, extra: { maxAttempts?: number } = {}) {
 test("claims only the given types", async () => {
   const sheet = await makeTask(SHEET_SYNC)
   const tailor = await makeTask(CV_TAILOR)
+  // the oldest of its type, so no other test's CV_TAILOR row is claimed (and reset) instead
+  await db.backgroundTask.update({ where: { id: tailor.id }, data: { runAt: new Date(1_000) } })
   const claimed = await claimTask([CV_TAILOR])
   assert.ok(claimed)
-  // other rows of type CV_TAILOR may exist; ours must be claimable, the sheet one never
+  assert.equal(claimed.id, tailor.id)
   assert.equal(claimed.type, CV_TAILOR)
   assert.equal(claimed.status, "RUNNING")
   const sheetNow = await db.backgroundTask.findUnique({ where: { id: sheet.id } })
@@ -39,11 +41,6 @@ test("claims only the given types", async () => {
   // settle our rows so they cannot be picked by later tests
   await db.backgroundTask.update({ where: { id: tailor.id }, data: { status: "DEAD" } })
   await db.backgroundTask.update({ where: { id: sheet.id }, data: { status: "DEAD" } })
-  if (claimed.id !== tailor.id)
-    await db.backgroundTask.update({
-      where: { id: claimed.id },
-      data: { status: "PENDING", lockedAt: null, lockedBy: null, attempts: 0 },
-    })
 })
 
 test("a registered handler runs and the task succeeds", async () => {

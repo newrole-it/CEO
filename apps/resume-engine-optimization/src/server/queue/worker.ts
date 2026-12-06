@@ -13,6 +13,7 @@ import {
 import { enqueueStaleSheetSyncs, syncSheet } from "src/server/applications/sheet"
 import { maybeSyncCompanyAliases } from "src/server/companies/aliases"
 import { eraseRequesterAtLab } from "src/server/privacy/erase"
+import { registerCvTailor } from "src/server/apply-list/tailor-task"
 import { TaskDeferred, handlerFor } from "src/server/queue/handlers"
 
 export { TaskDeferred, registerTaskHandler } from "src/server/queue/handlers"
@@ -301,6 +302,7 @@ export function startInServer() {
   )
   // CV tailoring has loops of its own, unless `npm run worker` does it in another process.
   if (process.env.TAILOR_WORKER !== "external") {
+    registerCvTailor()
     for (let slot = 0; slot < TAILOR_SLOTS; slot++) {
       void workerLoop(signal, [CV_TAILOR]).catch((error) =>
         console.error("newrole.it CV tailoring stopped", error)
