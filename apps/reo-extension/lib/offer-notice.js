@@ -325,8 +325,25 @@ export function startOffer(options = {}) {
         nodes.push(element("div", "msg", t(key, summary.ats)))
       }
     }
+    const note = element("div", "err")
+    note.hidden = true
+    const download = element("button", "btn alt download", t("easy.download"))
+    download.type = "button"
+    download.addEventListener("click", async () => {
+      if (download.disabled) return
+      download.disabled = true
+      note.hidden = true
+      const result = await downloadCv(cv.id, ({ type, ...rest }) => send(type, rest), document)
+      download.disabled = false
+      if (!result.ok) {
+        note.textContent = t("easy.failed")
+        note.hidden = false
+      }
+    })
     nodes.push(
       appLink(cv.path, t("fit.openEditor"), "btn"),
+      download,
+      note,
       appLink(cv.matchPath, t("fit.openMatch"), "link")
     )
     return nodes

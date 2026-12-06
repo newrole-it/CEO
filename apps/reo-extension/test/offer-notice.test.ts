@@ -519,7 +519,8 @@ describe('"Dopasuj CV" in the panel', () => {
     }
   }
 
-  const button = () => shadow?.querySelector("button.btn") as HTMLButtonElement | null
+  const button = () =>
+    shadow?.querySelector("button.btn:not(.download)") as HTMLButtonElement | null
   const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
   beforeEach(() => {
@@ -822,6 +823,63 @@ describe("Easy Apply: the CV next to the dialog", () => {
   it("says so when the CV does not come", async () => {
     await load((message) => (message.type === "cv" ? { ok: false } : handler(CV)(message)))
     download()!.click()
+    await flush()
+    expect(shadow?.textContent).toContain("The CV could not be downloaded. Try again.")
+  })
+})
+
+describe("the panel's Download CV", () => {
+  const CV = { id: "c1", path: "/cv/c1", matchPath: "/offers/j1/match", summary: null }
+  const OFFER = { jobId: "j1", company: "Acme", title: "Java Developer", path: "/offers/j1" }
+  const handler =
+    (cv: unknown, seen: Message[] = []): Handler =>
+    (message) => {
+      seen.push(message)
+      if (message.type === "config") return CONNECTED
+      if (message.type === "offerStatus")
+        return { ok: true, data: { applied: null, sameCompany: [] } }
+      if (message.type === "offerFit") return { ok: true, data: { offer: OFFER, cv, run: null } }
+      if (message.type === "cv") {
+        return {
+          ok: true,
+          data: { base64: btoa("%PDF"), name: "Jan_CV.pdf", type: "application/pdf" },
+        }
+      }
+      return { ok: true }
+    }
+  const button = () => shadow?.querySelector<HTMLButtonElement>("button.download") ?? null
+
+  beforeEach(() => {
+    vi.spyOn(navigator, "language", "get").mockReturnValue("en-GB")
+    setPage("Java Developer - Acme", posting("Acme", "Java Developer"))
+  })
+
+  it("is there when the offer has a tailored CV, and downloads that CV", async () => {
+    const seen: Message[] = []
+    ;(URL as unknown as { createObjectURL: unknown }).createObjectURL = vi.fn(() => "blob:nr-3")
+    ;(URL as unknown as { revokeObjectURL: unknown }).revokeObjectURL = vi.fn()
+    const clicked: HTMLAnchorElement[] = []
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
+      this: HTMLAnchorElement
+    ) {
+      clicked.push(this)
+    })
+    await load(handler(CV, seen))
+    expect(button()?.textContent).toBe("Download CV")
+    button()!.click()
+    await flush()
+    expect(seen.filter((m) => m.type === "cv")).toEqual([{ type: "cv", id: "c1" }])
+    expect(clicked.map((a) => a.download)).toEqual(["Jan_CV.pdf"])
+  })
+
+  it("is not there without a tailored CV", async () => {
+    await load(handler(null))
+    expect(button()).toBeNull()
+  })
+
+  it("says so when the CV does not come", async () => {
+    await load((message) => (message.type === "cv" ? { ok: false } : handler(CV)(message)))
+    button()!.click()
     await flush()
     expect(shadow?.textContent).toContain("The CV could not be downloaded. Try again.")
   })

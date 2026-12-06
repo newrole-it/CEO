@@ -53,7 +53,8 @@ async function open(page: "popup" | "options", language: string, replies: Replie
 
 async function settle() {
   for (let turn = 0; turn < 20; turn += 1) await Promise.resolve()
-  await new Promise((resolve) => setTimeout(resolve, 0))
+  if (vi.isFakeTimers()) await vi.advanceTimersByTimeAsync(0)
+  else await new Promise((resolve) => setTimeout(resolve, 0))
 }
 
 const text = (id: string) => document.getElementById(id)?.textContent?.replace(/\s+/g, " ").trim()
@@ -160,6 +161,157 @@ describe("the popup", () => {
     expect(text("mailMeta")).toBe("jane@acme.com · 02/11/2026, 10:15")
     expect(text("mailApp")).toContain("Acme · SRE (Applied)")
     expect(text("mailStatus")).toContain("Interviews")
+  })
+})
+
+describe("the apply list in the popup", () => {
+  const STATES = ["waiting", "running", "ready", "maybe-ready", "needs-text", "failed", "idle"]
+  const row = (state: string, extra = {}) => ({
+    jobId: `j-${state}`,
+    company: `Co ${state}`,
+    title: "Dev",
+    url: `https://justjoin.it/offers/${state}`,
+    state,
+    error: null,
+    cvId: state === "ready" ? "cv-ready" : null,
+    maybeCvId: state === "maybe-ready" ? "cv-maybe" : null,
+    addedAt: "2026-12-06T10:00:00Z",
+    ...extra,
+  })
+  const listReplies = (rows: unknown[], more: Replies = {}): Replies => ({
+    config: () => CONNECTED,
+    me: () => ME,
+    applyList: () => ({ ok: true, data: { rows } }),
+    ...more,
+  })
+  const rowOf = (state: string) =>
+    document.querySelector<HTMLElement>(`[data-job="j-${state}"]`) as HTMLElement
+  const label = (state: string) => rowOf(state).querySelector(".apply-state")!.textContent
+
+  const EN: Record<string, string> = {
+    waiting: "Waiting",
+    running: "Tailoring",
+    ready: "CV ready",
+    "maybe-ready": "Maybe ready",
+    "needs-text": "Needs the offer text",
+    failed: "Failed",
+    idle: "Not started",
+  }
+  const PL: Record<string, string> = {
+    waiting: "Czeka",
+    running: "Dopasowuję",
+    ready: "CV gotowe",
+    "maybe-ready": "Może gotowe",
+    "needs-text": "Potrzebny tekst oferty",
+    failed: "Nie udało się",
+    idle: "Nie rozpoczęto",
+  }
+
+  it("labels every state in English", async () => {
+    await open("popup", "en-GB", listReplies(STATES.map((s) => row(s))))
+    for (const state of STATES) expect(label(state)).toBe(EN[state])
+  })
+
+  it("labels every state in Polish", async () => {
+    await open("popup", "pl-PL", listReplies(STATES.map((s) => row(s))))
+    for (const state of STATES) expect(label(state)).toBe(PL[state])
+  })
+
+  it("links the offer and the CV's editor and downloads it", async () => {
+    await open("popup", "en-GB", listReplies([row("ready")]))
+    const node = rowOf("ready")
+    expect(node.querySelector<HTMLAnchorElement>("a.apply-offer")!.href).toBe(
+      "https://justjoin.it/offers/ready"
+    )
+    expect(node.querySelector<HTMLAnchorElement>("a.apply-editor")!.href).toBe(
+      `${BASE}/cv/cv-ready`
+    )
+    expect(node.querySelector(".apply-download")).not.toBeNull()
+    expect(rowOf("waiting")).toBeNull()
+  })
+
+  it("removes a row with applyRemove", async () => {
+    const { sent } = await open(
+      "popup",
+      "en-GB",
+      listReplies([row("idle")], { applyRemove: () => ({ ok: true }) })
+    )
+    rowOf("idle").querySelector<HTMLButtonElement>(".apply-remove")!.click()
+    await settle()
+    expect(sent.find((m) => m.type === "applyRemove")).toMatchObject({ jobId: "j-idle" })
+  })
+
+  it("offers Tailor anyway on a maybe-ready or idle row, not on a ready one", async () => {
+    const { sent } = await open(
+      "popup",
+      "en-GB",
+      listReplies([row("maybe-ready"), row("ready")], {
+        applyAnyway: () => ({ ok: true, data: { code: "queued" } }),
+      })
+    )
+    expect(rowOf("ready").querySelector(".apply-anyway")).toBeNull()
+    rowOf("maybe-ready").querySelector<HTMLButtonElement>(".apply-anyway")!.click()
+    await settle()
+    expect(sent.find((m) => m.type === "applyAnyway")).toMatchObject({ jobId: "j-maybe-ready" })
+  })
+
+  it("shows the translated reason of a failed row", async () => {
+    await open("popup", "en-GB", listReplies([row("failed", { error: "no-base" })]))
+    expect(rowOf("failed").textContent).toContain("There is no CV or profile to start from.")
+    await open("popup", "pl-PL", listReplies([row("failed", { error: "no-base" })]))
+    expect(rowOf("failed").textContent).toContain("Nie ma CV ani profilu, od których można zacząć.")
+  })
+
+  it("falls back to a general reason for a code it does not know", async () => {
+    await open("popup", "en-GB", listReplies([row("failed", { error: "weird" })]))
+    expect(rowOf("failed").textContent).toContain("Something went wrong.")
+  })
+
+  describe("refresh", () => {
+    afterEach(() => vi.useRealTimers())
+
+    it("asks again every 5 s while a row works, once per tick, and stops when none does", async () => {
+      vi.useFakeTimers()
+      let rows = [row("running")]
+      let calls = 0
+      const replies = listReplies([], {
+        applyList: () => {
+          calls += 1
+          return { ok: true, data: { rows } }
+        },
+      })
+      await open("popup", "en-GB", replies)
+      const first = calls
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(calls).toBe(first + 1)
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(calls).toBe(first + 2)
+      rows = [row("ready")]
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(calls).toBe(first + 3)
+      await vi.advanceTimersByTimeAsync(20000)
+      expect(calls).toBe(first + 3)
+    })
+
+    it("does not stack timers when a row is removed and the list is drawn again", async () => {
+      vi.useFakeTimers()
+      let calls = 0
+      const replies = listReplies([], {
+        applyList: () => {
+          calls += 1
+          return { ok: true, data: { rows: [row("waiting"), row("running")] } }
+        },
+        applyRemove: () => ({ ok: true }),
+      })
+      await open("popup", "en-GB", replies)
+      const first = calls
+      rowOf("waiting").querySelector<HTMLButtonElement>(".apply-remove")!.click()
+      await vi.advanceTimersByTimeAsync(0)
+      const afterRemove = calls
+      expect(afterRemove).toBeGreaterThan(first)
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(calls).toBe(afterRemove + 1)
+    })
   })
 })
 

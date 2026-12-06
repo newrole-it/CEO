@@ -381,6 +381,60 @@ describe("lib/content.js", () => {
     expect(panelText()).toContain("Attached the CV written for this offer: Acme · Staff Engineer.")
   })
 
+  describe("Download CV in the form panel", () => {
+    const filled = (cv: unknown) => (message: { type: string }) => {
+      if (message.type === "config") return connected()
+      if (message.type === "takeToast") return { ok: true, data: null }
+      if (message.type === "cv")
+        return {
+          ok: true,
+          data: { base64: btoa("%PDF"), name: "Jan_CV.pdf", type: "application/pdf" },
+        }
+      if (message.type === "fill") {
+        return { ok: true, data: { values: [], job: null, applied: null, cv } }
+      }
+      return { ok: false }
+    }
+    const download = () =>
+      Array.from(shadow!.querySelectorAll("button")).find((b) => b.textContent === "Download CV")
+
+    it("appears for the CV the fill chose, and saves that CV", async () => {
+      const seen: { type: string }[] = []
+      const reply = filled({ id: "c9", title: "CV", offer: null })
+      stubChrome((message) => {
+        seen.push(message)
+        return reply(message)
+      })
+      ;(URL as unknown as { createObjectURL: unknown }).createObjectURL = vi.fn(() => "blob:nr-4")
+      ;(URL as unknown as { revokeObjectURL: unknown }).revokeObjectURL = vi.fn()
+      const clicked: HTMLAnchorElement[] = []
+      vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
+        this: HTMLAnchorElement
+      ) {
+        clicked.push(this)
+      })
+      vi.spyOn(navigator, "language", "get").mockReturnValue("en-GB")
+      await loadContent()
+      expect(download()?.classList.contains("hidden") ?? true).toBe(true)
+      panelButton("Fill from newrole.it").click()
+      await flush()
+      expect(download()?.classList.contains("hidden")).toBe(false)
+      download()!.click()
+      await flush()
+      expect(seen.filter((m) => m.type === "cv")).toEqual([{ type: "cv", id: "c9" }])
+      expect(clicked.map((a) => a.download)).toEqual(["Jan_CV.pdf"])
+    })
+
+    it("stays hidden when the fill chose no CV", async () => {
+      stubChrome(filled(null))
+      vi.spyOn(navigator, "language", "get").mockReturnValue("en-GB")
+      await loadContent()
+      panelButton("Fill from newrole.it").click()
+      await flush()
+      expect(download()?.classList.contains("hidden") ?? true).toBe(true)
+    })
+  })
+
   describe("the cover letter", () => {
     /** The letter is asked for every 2 s; one round is enough here. */
     async function afterFirstPoll() {

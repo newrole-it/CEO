@@ -6,6 +6,7 @@ import * as F from "./form.js"
 import { readOffer, statusLine } from "./offer.js"
 import { COPY, localeOf, translator } from "./copy.js"
 import { formatDate, pluralKind } from "./i18n.js"
+import { downloadCv } from "./download.js"
 import { connectionError, element, send, session } from "./page.js"
 
 export function startContent() {
@@ -34,6 +35,8 @@ export function startContent() {
     statusFor: null,
     // Answers from earlier steps of the form. In memory only: page scripts can read sessionStorage.
     earlier: [],
+    cvId: null,
+    downloading: false,
     stepDialog: null,
   }
 
@@ -86,6 +89,7 @@ export function startContent() {
     letter: null,
     list: null,
     toast: null,
+    download: null,
   }
 
   function ensurePanel() {
@@ -122,6 +126,9 @@ export function startContent() {
     ui.save = element("button", "btn alt", t("fill.save"))
     ui.save.type = "button"
     ui.save.addEventListener("click", () => void saveManually())
+    ui.download = element("button", "btn alt hidden", t("fill.download"))
+    ui.download.type = "button"
+    ui.download.addEventListener("click", () => void onDownload())
     ui.message = element("div", "msg hidden")
     ui.message.setAttribute("aria-live", "polite")
     ui.letter = element("div", "msg hidden")
@@ -129,7 +136,7 @@ export function startContent() {
     ui.list = element("ul", "list hidden")
     ui.toast = element("div", "ok hidden")
     ui.toast.setAttribute("role", "status")
-    panel.append(head, ui.main, ui.save, ui.message, ui.letter, ui.list, ui.toast)
+    panel.append(head, ui.main, ui.save, ui.download, ui.message, ui.letter, ui.list, ui.toast)
     shadow.append(panel)
     document.documentElement.append(host)
     ui.host = host
@@ -140,6 +147,24 @@ export function startContent() {
     if (!ui.message) return
     ui.message.textContent = text || ""
     ui.message.className = `${tone === "error" ? "err" : "msg"}${text ? "" : " hidden"}`
+  }
+
+  /** "Pobierz CV" for the CV the last fill chose; hidden while there is none. */
+  function showDownload(id) {
+    state.cvId = id || null
+    if (!ui.download) return
+    ui.download.className = state.cvId ? "btn alt" : "btn alt hidden"
+  }
+
+  async function onDownload() {
+    const id = state.cvId
+    if (!id || state.downloading) return
+    state.downloading = true
+    ui.download.disabled = true
+    const result = await downloadCv(id, ({ type, ...rest }) => send(type, rest), document)
+    state.downloading = false
+    ui.download.disabled = false
+    if (!result.ok) say(t("easy.failed"), "error")
   }
 
   function refreshPanel() {
@@ -254,6 +279,7 @@ export function startContent() {
     say(t("fill.reading"))
     showDrafts([])
     showLetter("")
+    showDownload(null)
     try {
       const collection = F.collectFields(root)
       await F.enrichComboboxes(collection.entries)
@@ -272,6 +298,7 @@ export function startContent() {
       }
       const summary = await applyValues(collection, result.data)
       say(summaryText(summary, result.data.applied, result.data.cv?.offer))
+      showDownload(result.data.cv?.id)
       showDrafts(summary.drafts)
       if (result.data.job) {
         state.job = { company: result.data.job.company, title: result.data.job.title }
