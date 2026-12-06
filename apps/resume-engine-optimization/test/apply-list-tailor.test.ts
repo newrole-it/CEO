@@ -179,3 +179,27 @@ test("failure keeps the code", async () => {
   assert.equal(state?.state, "failed")
   assert.equal(state?.error, "no-base")
 })
+
+test("a run on the task row starts with no steps of an earlier try", async () => {
+  const user = await makeUser()
+  const job = await makeJob()
+  await createCv({ userId: user.id, from: "content", content: syntheticCv(2), title: "Główne" })
+  const { taskId } = await enqueueCvTailor({ userId: user.id, jobId: job.id, locale: "pl" })
+  taskIds.push(taskId)
+  const old = { id: "old-step", label: "old", state: "done" }
+  await db.backgroundTask.update({
+    where: { id: taskId },
+    data: {
+      payload: { userId: user.id, jobId: job.id, locale: "pl", steps: [old] },
+    },
+  })
+  const row = await db.backgroundTask.findUniqueOrThrow({ where: { id: taskId } })
+  await runCvTailor(row.payload, { llm: fakeLlm(tailorReply), taskId })
+  const steps = (
+    (await db.backgroundTask.findUniqueOrThrow({ where: { id: taskId } })).payload as {
+      steps?: { id: string }[]
+    }
+  ).steps
+  assert.ok(Array.isArray(steps) && steps.length >= 1)
+  assert.ok(!steps.some((step) => step.id === "old-step"))
+})

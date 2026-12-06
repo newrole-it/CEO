@@ -122,6 +122,21 @@ export async function runCvTailor(
     }
   }
 
+  // a retry starts clean: the steps of the try before are not the ones of this run
+  if (deps.taskId) {
+    const row = await db.backgroundTask.findUnique({
+      where: { id: deps.taskId },
+      select: { payload: true },
+    })
+    if (row?.payload && typeof row.payload === "object" && !Array.isArray(row.payload)) {
+      const { steps: _earlier, ...rest } = row.payload as Prisma.JsonObject
+      await db.backgroundTask.update({
+        where: { id: deps.taskId },
+        data: { payload: rest as Prisma.InputJsonValue },
+      })
+    }
+  }
+
   // steps arrive one by one and are written in order, not at once
   let writing: Promise<void> = Promise.resolve()
   const taskId = deps.taskId

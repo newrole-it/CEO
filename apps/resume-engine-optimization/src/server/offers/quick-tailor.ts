@@ -1,62 +1,26 @@
-import { randomUUID } from "node:crypto"
 import db from "db"
 import type { MatchBand } from "@newrole/cv-core/match"
 import type { StepUpdate } from "@newrole/cv-core/progress"
 import { parseTailorNotes, type TailorNotes } from "@newrole/cv-core/tailor"
 import { findJobByUrl } from "src/server/applications/service"
 import { postingUrlCandidates } from "src/server/autofill/job-extract"
-import { CvError, type CvLanguage } from "src/server/cv/service"
-import { tailorCvForJob } from "src/server/cv/tailor"
-import { progressReporter, readProgress } from "src/server/cv/tailor-progress"
-import type { LlmClient } from "@newrole/llm/common"
+import { enqueueCvTailor, tailorTaskState } from "src/server/apply-list/tailor-task"
+import type { CvLanguage } from "src/server/cv/service"
 import type { ReadOfferDeps } from "src/server/applications/read-offer"
-import type { HttpClient } from "src/server/security/safe-fetch"
 import { toApplyPath } from "src/shared/applications"
 import { addOfferByLink, offerLink } from "./service"
 
 /**
  * "Dopasuj CV" on the offer the person has open, from the Chrome extension: the offer is added to
  * theirs by its address and "Dostosuj CV" (src/server/cv/tailor.ts) runs for it from their default
- * CV, in the offer's language. The run goes on after the request that started it has answered;
- * the extension asks what it has done so far and, when it ends, gets the match in short and the
- * way to the editor. Runs are kept in memory, as their steps are (src/server/cv/tailor-progress.ts):
- * one process serves the app on the person's machine.
+ * CV, in the offer's language. The run is a CV_TAILOR task (src/server/apply-list/tailor-task.ts)
+ * that a worker takes up after the request that queued it has answered; the extension asks what
+ * it has done so far (the steps kept on the task row) and, when it ends, gets the match in short
+ * and the way to the editor.
  */
 
-const TTL_MS = 15 * 60 * 1000
 /** Required requirements the person's data does not show, named in the panel */
 const MAX_GAPS = 3
-
-type Run = {
-  runId: string
-  state: "running" | "failed"
-  /** A CvErrorCode, or "failed" for anything else */
-  error: string | null
-  touched: number
-  done: Promise<void>
-}
-
-const globalStore = globalThis as typeof globalThis & { quickTailorRuns?: Map<string, Run> }
-
-/** Survives dev hot reloads, so a run is not lost when a file changes. */
-function runs(): Map<string, Run> {
-  globalStore.quickTailorRuns ??= new Map()
-  return globalStore.quickTailorRuns
-}
-
-const runKey = (userId: number, jobId: string) => `${userId}:${jobId}`
-
-/** The offer's run; one that failed is forgotten after a while, so the panel offers a new start. */
-function runOf(userId: number, jobId: string): Run | null {
-  const key = runKey(userId, jobId)
-  const run = runs().get(key)
-  if (!run) return null
-  if (run.state === "failed" && Date.now() - run.touched > TTL_MS) {
-    runs().delete(key)
-    return null
-  }
-  return run
-}
 
 export type FitSummary = {
   score: number | null
@@ -140,7 +104,7 @@ export async function offerFit(
     where: { userId, jobId: job.id, docType: "CV" },
     select: { id: true, tailorNotes: true },
   })
-  const run = runOf(userId, job.id)
+  const task = await tailorTaskState(userId, job.id)
   return {
     offer: { jobId: job.id, company: job.company, title: job.title, path: `/offers/${job.id}` },
     cv: cv
@@ -151,11 +115,12 @@ export async function offerFit(
           summary: fitSummary(parseTailorNotes(cv.tailorNotes)),
         }
       : null,
-    run: run
+    // a task that waits for a worker is a run the person has started: the panel shows it as going
+    run: task
       ? {
-          state: run.state,
-          steps: readProgress(userId, run.runId)?.steps ?? [],
-          error: run.error,
+          state: task.state === "failed" ? "failed" : "running",
+          steps: task.steps,
+          error: task.error,
         }
       : null,
   }
@@ -170,16 +135,14 @@ export type QuickTailorStart =
 
 /**
  * Adds the offer behind the address and starts tailoring for it, unless a CV for it exists or a
- * run is going: a second click, or a second tab, never writes the CV twice. `llm`, `http` and
- * `read` are injectable for tests.
+ * task is queued or running: a second click, or a second tab, never writes the CV twice. `read`
+ * is injectable for tests.
  */
 export async function startQuickTailor(input: {
   userId: number
   url: string
   /** The language of the notes for the person: the extension's interface language */
   locale: CvLanguage
-  llm?: LlmClient | null
-  http?: HttpClient
   read?: ReadOfferDeps
 }): Promise<QuickTailorStart> {
   const { userId, locale } = input
@@ -194,40 +157,11 @@ export async function startQuickTailor(input: {
     }
   }
   const jobId = check.jobId
-  if (runOf(userId, jobId)?.state === "running") return { kind: "running", jobId }
   const written = await db.cvDocument.findFirst({
     where: { userId, jobId, docType: "CV" },
     select: { id: true },
   })
   if (written) return { kind: "ready", jobId }
-
-  const key = runKey(userId, jobId)
-  const runId = randomUUID()
-  const done = tailorCvForJob({
-    userId,
-    jobId,
-    locale,
-    llm: input.llm,
-    http: input.http,
-    onStep: progressReporter(userId, runId),
-  }).then(
-    () => {
-      runs().delete(key)
-    },
-    (error: unknown) => {
-      const code = error instanceof CvError ? error.code : "failed"
-      if (code === "failed")
-        console.error("[quick-tailor] run failed", error instanceof Error ? error.message : error)
-      const run = runs().get(key)
-      if (run?.runId === runId)
-        runs().set(key, { ...run, state: "failed", error: code, touched: Date.now() })
-    }
-  )
-  runs().set(key, { runId, state: "running", error: null, touched: Date.now(), done })
-  return { kind: "started", jobId }
-}
-
-/** Resolves when the offer's run has ended, either way; at once when there is none. For tests. */
-export async function quickTailorSettled(userId: number, jobId: string): Promise<void> {
-  await runs().get(runKey(userId, jobId))?.done
+  const { reused } = await enqueueCvTailor({ userId, jobId, locale })
+  return { kind: reused ? "running" : "started", jobId }
 }
