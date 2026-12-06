@@ -1,6 +1,8 @@
 import { draftAnswers } from "src/server/answers/service"
 import type { DraftResult } from "src/server/answers/types"
 import { findApplicationByUrl, findJobByUrl } from "src/server/applications/service"
+import { canonicalApplyUrl } from "src/server/apply-list/linkedin"
+import { cvOfListedOffer, cvOfOwnOffer } from "src/server/apply-list/service"
 import { defaultCv, tailoredCv } from "src/server/cv/service"
 import { getApplicant } from "src/server/profile/applicant"
 import { classifyField, isNeverFill, type FieldKind, type FormField } from "./fields"
@@ -49,6 +51,8 @@ export type FillResult = {
   applied: AppliedInfo | null
   /** The cover letter being written for this form's letter fields (GET /api/ext/letter?id=) */
   letter: { id: string } | null
+  /** The CV the form's file field gets; offer names the offer it was written for, if any */
+  cv: { id: string; title: string; offer: { company: string; title: string } | null } | null
 }
 
 /** Questions sent to the model in one batch; the rest stay empty. */
@@ -153,17 +157,40 @@ export function planFill(
   }
 }
 
-/** The CV written for this posting when there is one, else the default. */
+export type FormCvChoice = {
+  id: string
+  title: string
+  offer: { company: string; title: string } | null
+}
+
+/**
+ * The CV for the form's file field: the one for the offer the person came from (jobHint, only
+ * when it is their own offer), else the one for this posting's address, else the one for the
+ * listed offer of the same company and role, else the default.
+ */
 async function cvForFill(
   userId: number,
-  url: string
-): Promise<{ id: string; title: string } | null> {
+  page: PageInfo,
+  jobHint?: string | null
+): Promise<FormCvChoice | null> {
   try {
-    const job = await findJobByUrl(url)
-    const tailored = job ? await tailoredCv(userId, job.id) : null
-    if (tailored) return tailored
+    if (jobHint) {
+      const own = await cvOfOwnOffer(userId, jobHint)
+      if (own) return own
+    }
+    // LinkedIn's search pane names the offer by ?currentJobId=N; intake keeps it at /jobs/view/N/
+    for (const url of new Set([page.url, canonicalApplyUrl(page.url)])) {
+      const job = await findJobByUrl(url)
+      const tailored = job ? await tailoredCv(userId, job.id) : null
+      if (job && tailored) {
+        return { ...tailored, offer: { company: job.company.name, title: job.title } }
+      }
+    }
+    const rules = extractJobByRules(page)
+    const listed = await cvOfListedOffer(userId, { url: page.url, ...rules })
+    if (listed) return listed
     const cv = await defaultCv(userId)
-    return cv ? { id: cv.id, title: cv.title } : null
+    return cv ? { id: cv.id, title: cv.title, offer: null } : null
   } catch (error) {
     console.error("fill: default CV failed", error instanceof Error ? error.message : error)
     return null
@@ -174,12 +201,14 @@ export async function fillForm(input: {
   userId: number
   page: PageInfo
   fields: FormField[]
+  /** The offer the person came from (the extension's apply-list link), when it knows one */
+  jobHint?: string | null
 }): Promise<FillResult> {
   const { userId, fields } = input
   const page = { ...input.page, url: normalizePostingUrl(input.page.url) }
   const [applicant, cv, applied, indexed] = await Promise.all([
     getApplicant(userId),
-    cvForFill(userId, page.url),
+    cvForFill(userId, page, input.jobHint),
     findApplicationByUrl(userId, page.url).catch(() => null),
     extractJobFromIndex(page.url).catch(() => null),
   ])
@@ -258,5 +287,6 @@ export async function fillForm(input: {
       ? { id: applied.id, status: applied.status, appliedAt: applied.appliedAt }
       : null,
     letter,
+    cv,
   }
 }

@@ -42,7 +42,7 @@
 | Part | What it does | Where |
 |---|---|---|
 | **Web app** | CV editor, offers, whether an offer is worth applying, tailoring, match score, company brief, interview preparation, application tracker with patterns and follow-ups, answer bank | [apps/resume-engine-optimization](apps/resume-engine-optimization) |
-| **Chrome extension** | Fills application forms, records what you sent, scores your LinkedIn profile | [apps/reo-extension](apps/reo-extension) |
+| **Chrome extension** | Fills application forms, records what you sent, scores your LinkedIn profile, tailors CVs for offers you tick on job lists | [apps/reo-extension](apps/reo-extension) |
 | **MCP server** | 27 tools and 3 prompts, so Claude Code can do all of the above from the terminal | [apps/resume-engine-optimization/mcp](apps/resume-engine-optimization/mcp) |
 | **Agent skills** | CV and job-search skills that load in Claude Code when you clone the repo | [.claude/skills](.claude/skills) |
 

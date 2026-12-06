@@ -778,23 +778,26 @@ model CvDocument {
 /// offer for everyone; this is the person's own copy, shown to them and given to the model when
 /// they tailor a CV or a letter. Deleted with the person.
 model UserOffer {
-  id         String    @id @default(cuid())
-  userId     Int
-  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
-  jobId      String
-  job        Job       @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  id          String    @id @default(cuid())
+  userId      Int
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  jobId       String
+  job         Job       @relation(fields: [jobId], references: [id], onDelete: Cascade)
   /// The posting's text, personal data removed; null when it could not be read and none was pasted
-  text       String?   @db.Text
+  text        String?   @db.Text
   /// full: read from the offer's source. pasted: the person put it in
-  textOrigin String?
-  textReadAt DateTime?
+  textOrigin  String?
+  textReadAt  DateTime?
   /// The person's own notes on the offer
-  note       String?   @db.Text
-  createdAt  DateTime  @default(now())
-  updatedAt  DateTime  @updatedAt
+  note        String?   @db.Text
+  /// When the offer was put on the apply list (a CV is tailored for it); null when it is not on it
+  applyListAt DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
 
   @@unique([userId, jobId])
   @@index([userId, createdAt])
+  @@index([userId, applyListAt])
 }
 
 /// A saved state of a CV or letter. Restoring adds a new version, so history is never rewritten.

@@ -35,6 +35,13 @@ export const JOB_BOARD_MATCHES = [
 ]
 
 /**
+ * Job boards with an apply form of their own, on which the form filler runs. justjoin.it's is a
+ * dialog on the offer page (test/fixtures/justjoin-form.html); theprotocol.it mostly sends people
+ * to the company's own form, so it is not here.
+ */
+export const FORM_BOARD_MATCHES = ["https://*.justjoin.it/*"]
+
+/**
  * The profile audit and the "already applied" check on offers. The whole site, not /in/* or
  * /jobs/*: LinkedIn moves between pages without a load, so a script matched on one path alone
  * would miss "View profile" from the feed.

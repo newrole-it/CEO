@@ -16,6 +16,7 @@
     "prepare": "husky",
     "dev": "npm run dev -w @newrole/app",
     "mcp": "npm run --silent mcp -w @newrole/app",
+    "worker": "npm run worker -w @newrole/app",
     "build": "npm run build -w @newrole/app",
     "start": "npm run start -w @newrole/app",
     "studio": "npm run studio -w @newrole/app",

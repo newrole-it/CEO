@@ -1,6 +1,7 @@
 /** Popup: connection state, actions for the current tab, and the switches. */
 import { COPY, errorKey, localeOf, translator } from "./copy.js"
 import { isGmail } from "./gmail.js"
+import { downloadCv } from "./download.js"
 import { applyCopy, formatDate, formatDateTime } from "./i18n.js"
 import { linkedInJobId, statusLine, statusText } from "./offer.js"
 
@@ -18,6 +19,9 @@ const LINKEDIN_PROFILE = /^https:\/\/www\.linkedin\.com\/in\/[^/?#]+\/?(?:[?#].*
 
 /** How often the popup asks for the steps of a run of "Dopasuj CV" while it is open */
 const FIT_POLL_MS = 2000
+
+/** How often the popup asks for the apply list while an offer on it is waiting or running */
+const APPLY_POLL_MS = 5000
 
 const locale = localeOf(navigator.language)
 const t = translator(locale)
@@ -279,6 +283,121 @@ async function tailorOffer(button, tab, base) {
   await showFit(tab, base)
 }
 
+let applyTimer = null
+/** The latest draw wins: an older answer arriving late is dropped. */
+let applyDraw = 0
+
+function applyButton(className, key, onClick) {
+  const button = document.createElement("button")
+  button.type = "button"
+  button.className = `btn alt ${className}`
+  button.textContent = t(key)
+  button.addEventListener("click", () => void onClick(button))
+  return button
+}
+
+function applyLink(className, key, href) {
+  const link = document.createElement("a")
+  link.className = className
+  link.textContent = t(key)
+  link.href = href
+  link.target = "_blank"
+  link.rel = "noreferrer noopener"
+  return link
+}
+
+function applyRow(row, base) {
+  const item = document.createElement("li")
+  item.className = "apply-row"
+  item.dataset.job = row.jobId
+  const name = document.createElement("span")
+  name.className = "apply-name"
+  name.textContent = t("fit.offer", { company: row.company, title: row.title })
+  const state = document.createElement("span")
+  state.className = "apply-state"
+  state.textContent = t(`apply.state.${row.state}`)
+  item.append(name, state)
+  // A failed row says why; a row that needs the offer's text says so through its code.
+  const code =
+    row.error ||
+    (row.state === "needs-text" ? "needs-text" : row.state === "failed" ? "failed" : "")
+  if (code) {
+    const key = `apply.err.${code}`
+    const note = document.createElement("span")
+    note.className = "apply-error"
+    note.textContent = t(key in COPY.pl ? key : "apply.err.failed")
+    item.append(note)
+  }
+  const cvId = row.cvId || row.maybeCvId
+  const actions = document.createElement("div")
+  actions.className = "row"
+  if (row.url) actions.append(applyLink("apply-offer", "apply.openOffer", row.url))
+  if (cvId) {
+    actions.append(applyLink("apply-editor", "apply.editor", `${base}/cv/${cvId}`))
+    actions.append(
+      applyButton("apply-download", "apply.download", async (button) => {
+        button.disabled = true
+        const result = await downloadCv(cvId, ask, document)
+        button.disabled = false
+        if (!result.ok) say(t("apply.download.failed"), "err")
+      })
+    )
+  }
+  // A failed row is queued again the same way: the failed task stays as it was, a new one runs.
+  const again =
+    row.state === "failed"
+      ? ["apply-retry", "apply.retry"]
+      : row.state === "maybe-ready" || row.state === "idle"
+        ? ["apply-anyway", "apply.anyway"]
+        : null
+  if (again) {
+    actions.append(
+      applyButton(again[0], again[1], async (button) => {
+        button.disabled = true
+        const result = await ask({ type: "applyAnyway", jobId: row.jobId, locale })
+        button.disabled = false
+        const code = result?.ok ? result.data?.code : null
+        if (code === "needs-text" || code === "not-on-list") say(t(`apply.anyway.${code}`), "err")
+        else if (code === "queued") say(t("apply.anyway.queued"), "ok")
+        else if (!code) say(problem(result), "err")
+        await loadApplyList(base)
+      })
+    )
+  }
+  actions.append(
+    applyButton("apply-remove", "apply.remove", async (button) => {
+      button.disabled = true
+      const result = await ask({ type: "applyRemove", jobId: row.jobId })
+      if (!result?.ok) {
+        button.disabled = false
+        say(problem(result), "err")
+      }
+      await loadApplyList(base)
+    })
+  )
+  item.append(actions)
+  return item
+}
+
+/**
+ * Draws the apply list. While an offer on it waits or runs, one timer asks again in 5 s; every
+ * draw clears the pending timer first, so redraws never stack timers, and the timer lives only as
+ * long as the popup page.
+ */
+async function loadApplyList(base) {
+  clearTimeout(applyTimer)
+  applyTimer = null
+  const draw = (applyDraw += 1)
+  const result = await ask({ type: "applyList" })
+  if (draw !== applyDraw) return
+  const rows = result?.ok ? (result.data?.rows ?? []) : []
+  $("applyRows").replaceChildren(...rows.map((row) => applyRow(row, base)))
+  show("applyList", rows.length > 0)
+  if (rows.some((row) => row.state === "waiting" || row.state === "running")) {
+    applyTimer = setTimeout(() => void loadApplyList(base), APPLY_POLL_MS)
+  }
+}
+
 async function act(type, button, working) {
   const tab = await activeTab()
   if (!tab?.id) return say(t("err.restricted"), "err")
@@ -379,7 +498,12 @@ async function init() {
       : !(await chrome.permissions.remove({ origins: [ALL_SITES] }))
   })
 
-  await Promise.all([showApplied(tab), showScore(), onWeb ? showFit(tab, base) : null])
+  await Promise.all([
+    loadApplyList(base),
+    showApplied(tab),
+    showScore(),
+    onWeb ? showFit(tab, base) : null,
+  ])
 }
 
 export function startPopup() {

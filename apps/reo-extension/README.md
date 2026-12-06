@@ -55,9 +55,21 @@ Po kliknięciu rozszerzenie wysyła adres otwartej karty (`POST /api/ext/tailor`
 
 Na stronie oferty kliknij w popupie „Dodaj tę ofertę do newrole.it”. Rozszerzenie wysyła tylko adres otwartej karty, a ofertę czyta aplikacja, tak jak „Dodaj ofertę” w Aplikacjach (`POST /api/ext/offer`): przez API systemu rekrutacji albo dane `JobPosting` strony, z zapisaniem całej treści dla Ciebie. Potem otwiera stronę tej oferty w aplikacji. Gdy strona nie ma danych strukturalnych, otwiera Aplikacje → „Do wysłania” z wklejonym linkiem, żebyś sprawdził firmę, stanowisko i treść przed dodaniem. Ofert z LinkedIn aplikacja nie czyta.
 
+## Lista do aplikowania
+
+Na listach ofert na justjoin.it, theprotocol.it i LinkedIn każda karta dostaje własne pole wyboru, a pasek „Dodaj zaznaczone oferty” wysyła zaznaczone do newrole.it. Rozszerzenie klika tylko własne pole i własny pasek, na stronie portalu niczego nie klika, nie wpisuje ani nie zmienia. Aplikacja dodaje oferty do Twoich ofert i dopasowuje do każdej CV w tle, więc kartę z listą możesz zamknąć. W popupie sekcja „Lista do aplikowania” pokazuje każdą ofertę ze stanem (czeka, dopasowuję, CV gotowe, może gotowe, potrzebny tekst oferty, nie udało się, nie rozpoczęto), linkiem do oferty i przyciskami „Otwórz w edytorze”, „Pobierz CV” i „Usuń z listy”. Przy wierszu „może gotowe” (CV innej oferty o tej samej firmie i stanowisku) oraz „nie rozpoczęto” jest „Dopasuj mimo to”. Przy nieudanym wierszu popup mówi, dlaczego, i ma przycisk „Spróbuj ponownie”. Gdy coś czeka albo jest w toku, popup pyta aplikację o listę co 5 s, dopóki jest otwarty. „Pobierz CV” jest też w panelu oferty, gdy oferta ma dopasowane CV, i w panelu formularza dla CV, które wybrało wypełnianie. Plik zapisuje rozszerzenie, bez nowych uprawnień.
+
+Dopasowanie robi worker aplikacji. Domyślnie działa w serwerze Next. Możesz go uruchomić jako osobny proces: `npm run worker` (skrypt `apps/resume-engine-optimization/scripts/worker.ts`), a serwer uruchomiony z `TAILOR_WORKER=external` zostawia mu dopasowywanie CV.
+
+LinkedIn, ostrożnie: zaznaczona karta trafia na listę z tytułem, firmą i adresem z karty, ze stanem „potrzebny tekst oferty”. Tekst oferty rozszerzenie wysyła dopiero wtedy, gdy sam otworzysz ofertę (panel szczegółów albo strona oferty) i opis jest na stronie cały. Działa to dla każdej oferty z listy w stanie „potrzebny tekst oferty”, także dodanej w innej karcie albo przed odświeżeniem strony: rozszerzenie pyta aplikację o listę, gdy zaczyna działać na stronie i gdy LinkedIn zmienia adres. Którą ofertę pokazuje panel, rozszerzenie wie tylko z adresu strony (`currentJobId=` albo `/jobs/view/…`). Niczego nie otwiera, nie przewija, nie klika (także „pokaż więcej”) i nie pobiera. Gdy opis jest zwinięty, przy pasku pojawia się prośba, żebyś go rozwinął. W oknie Easy Apply rozszerzenie niczego nie wypełnia i w oknie niczego nie zmienia: obok okna jest panel z przyciskiem „Pobierz CV”, a plik dołączasz sam.
+
+Po „Aplikuj” na ofercie z listy rozszerzenie pamięta, którą ofertę z listy karta pokazuje (w `chrome.storage.session`, do 2 godzin), także dla kart otwartych z niej. Przy wypełnianiu formularza dołącza wtedy CV napisane pod tę ofertę, a panel mówi, pod którą.
+
 ## Status aplikacji na ofercie
 
 Na ofertach na LinkedIn, justjoin.it, No Fluff Jobs, pracuj.pl, theprotocol.it, Bulldogjob i znanych ATS rozszerzenie pyta aplikację, czy już aplikowano. Po włączeniu „Działaj na wszystkich stronach” robi to też na innych stronach, np. karierach firm. Jeśli nie aplikowano, nic się nie pokazuje.
+
+Na justjoin.it działa też wypełnianie własnego formularza (okno „Aplikuj”). Gdy oferta jest na liście do aplikowania, rozszerzenie zapamiętuje to dla karty (w `chrome.storage.session`, do 2 godzin, bez nowych uprawnień) i dla kart otwartych z niej, a przy wypełnianiu dołącza CV napisane pod tę ofertę i mówi, pod którą.
 
 - **„Już aplikowano na tę ofertę”:** ten sam adres oferty, także gdy to inny adres tej samej oferty na LinkedIn albo formularz zamiast opisu.
 - **„Prawdopodobnie już aplikowano na tę ofertę”:** inny adres, ale ta sama firma i stanowisko, które brzmi tak samo. Tak znajdziesz ofertę oglądaną na LinkedIn, jeśli aplikacja poszła przez ATS firmy. Panel pokazuje, z którą aplikacją ją powiązał, więc łatwo to sprawdzić.
@@ -89,11 +101,13 @@ Rozszerzenie nie ma uprawnień do Gmaila: skrypt trafia do karty dopiero po klik
 
 Tylko do Twojej aplikacji (domyślnie `127.0.0.1:43123`):
 
-- Przy wypełnianiu: etykiety pól formularza, adres i tytuł strony oraz do 12 000 znaków tekstu strony. Gdy formularz ma pole na list motywacyjny, aplikacja czyta ofertę spod tego adresu sama (API systemu rekrutacji albo dane `JobPosting` strony, z limitem odczytów linków na godzinę).
+- Przy wypełnianiu: etykiety pól formularza, adres i tytuł strony oraz do 12 000 znaków tekstu strony. Gdy ta karta pokazywała ofertę z listy do aplikowania albo otworzyłeś ją z karty z taką ofertą, także identyfikator tej oferty w newrole.it (`jobHint`), żeby pole na plik dostało CV dopasowane do niej; rozszerzenie pamięta go dla karty najwyżej 2 godziny. Gdy formularz ma pole na list motywacyjny, aplikacja czyta ofertę spod tego adresu sama (API systemu rekrutacji albo dane `JobPosting` strony, z limitem odczytów linków na godzinę).
 - Po wysłaniu aplikacji: adres, tytuł i tekst strony oraz odpowiedzi na pytania o pracę, w tym podane wynagrodzenie, okres wypowiedzenia i datę rozpoczęcia. Danych kontaktowych, linków do profili i plików nie wysyła.
 - Sprawdzenie „już aplikowano”: adres otwartej strony oraz firma i stanowisko, jeśli strona je podaje (na znanych ATS tytuł okna). Dzieje się to na znanych ATS i portalach z ofertami, a przy zgodzie na wszystkie strony także na innych. Na LinkedIn tylko na stronach ofert (`/jobs/view/…` albo `currentJobId=` w adresie), nigdy na profilach, w feedzie ani w wiadomościach.
 - Po kliknięciu „Dodaj tę ofertę do newrole.it”: adres otwartej karty. Ofertę czyta aplikacja.
-- Po kliknięciu „Dopasuj CV”: adres otwartej karty i język przeglądarki (pl albo en). Ofertę czyta aplikacja. Pytanie, czy oferta jest już Twoja, idzie razem ze sprawdzeniem „już aplikowano” i niesie tylko adres strony.
+- Po kliknięciu „Dopasuj CV”: adres otwartej karty i język przeglądarki (pl albo en). Ofertę czyta aplikacja. Gdy aplikacja zna ofertę z LinkedIn, ale nie ma jej tekstu, nic się nie uruchamia: oferta trafia na listę do aplikowania, a panel prosi, żebyś otworzył ją w panelu obok wyników wyszukiwania. Pytanie, czy oferta jest już Twoja, idzie razem ze sprawdzeniem „już aplikowano” i niesie tylko adres strony.
+- Po kliknięciu „Dodaj zaznaczone oferty” na liście ofert: adres, tytuł i firma każdej zaznaczonej karty, po 25 w jednym żądaniu. Rozszerzenie nie wysyła treści ofert. Ofertę z justjoin.it albo theprotocol.it aplikacja czyta sama, raz, gdy zadanie w tle dopasowuje do niej CV (z limitem odczytów linków na godzinę), i nie zapisuje jej treści. Ofert z LinkedIn aplikacja nie czyta.
+- Na LinkedIn, dla oferty z listy, którą sam otworzysz: adres i tekst tej oferty z otwartego panelu. Nic z innych miejsc LinkedIn.
 - Na Twoim profilu LinkedIn: adres profilu i tekst jego sekcji widoczny na stronie. Nic z innych stron LinkedIn ani z cudzych profili.
 - W Gmailu, tylko po kliknięciu „Użyj tego maila w aplikacji”: nadawcę, temat, datę, identyfikator i tekst jednej otwartej wiadomości (albo tylko zaznaczony fragment). Po potwierdzeniu wysyła wybraną aplikację i status, już bez tekstu.
 

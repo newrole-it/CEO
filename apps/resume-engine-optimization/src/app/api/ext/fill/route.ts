@@ -13,6 +13,11 @@ export const OPTIONS = preflight
 
 export const POST = withToken(async (request, { userId }) => {
   const body = await readJson(request, FillBodySchema)
-  const result = await fillForm({ userId, page: body.page, fields: body.fields })
+  const result = await fillForm({
+    userId,
+    page: body.page,
+    fields: body.fields,
+    jobHint: body.jobHint,
+  })
   return jsonResponse(request, result)
 })

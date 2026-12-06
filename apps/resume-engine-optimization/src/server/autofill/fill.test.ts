@@ -8,12 +8,17 @@ vi.mock("src/server/applications/service", () => ({
   findJobByUrl: vi.fn(),
 }))
 vi.mock("src/server/cv/service", () => ({ defaultCv: vi.fn(), tailoredCv: vi.fn() }))
+vi.mock("src/server/apply-list/service", () => ({
+  cvOfOwnOffer: vi.fn(),
+  cvOfListedOffer: vi.fn(),
+}))
 vi.mock("src/server/profile/applicant", () => ({ getApplicant: vi.fn() }))
 vi.mock("src/server/llm/client", () => ({ createLlmClient: vi.fn(() => null) }))
 vi.mock("./letter", () => ({ startFormLetter: vi.fn(() => "letter1") }))
 
 import { draftAnswers } from "src/server/answers/service"
 import { findApplicationByUrl, findJobByUrl } from "src/server/applications/service"
+import { cvOfListedOffer, cvOfOwnOffer } from "src/server/apply-list/service"
 import { defaultCv, tailoredCv } from "src/server/cv/service"
 import { createLlmClient } from "src/server/llm/client"
 import { getApplicant } from "src/server/profile/applicant"
@@ -49,6 +54,8 @@ beforeEach(() => {
   mocked(findJobByUrl).mockReset().mockResolvedValue(null)
   mocked(defaultCv).mockReset().mockResolvedValue({ id: "cv1", title: "CV PL" })
   mocked(tailoredCv).mockReset().mockResolvedValue(null)
+  mocked(cvOfOwnOffer).mockReset().mockResolvedValue(null)
+  mocked(cvOfListedOffer).mockReset().mockResolvedValue(null)
   mocked(getApplicant).mockReset().mockResolvedValue({ saved: {}, effective: applicant })
   mocked(startFormLetter).mockClear()
 })
@@ -293,5 +300,75 @@ describe("fillForm", () => {
     })
     expect(result.job).toBeNull()
     expect(createLlmClient).not.toHaveBeenCalled()
+  })
+})
+
+describe("fillForm: the CV of the offer", () => {
+  const fileField = [f("cv", "Resume/CV", { type: "file" })]
+  const forOffer = {
+    id: "cvOffer",
+    title: "CV Acme",
+    offer: { company: "Acme", title: "Staff Engineer" },
+  }
+
+  it("jobHint of the person's own offer gives its CV, named", async () => {
+    mocked(cvOfOwnOffer).mockResolvedValue(forOffer)
+    const result = await fillForm({ userId: 2, page, fields: fileField, jobHint: "job1" })
+    expect(cvOfOwnOffer).toHaveBeenCalledWith(2, "job1")
+    expect(result.values[0]).toMatchObject({ source: "cv", documentId: "cvOffer" })
+    expect(result.cv).toEqual(forOffer)
+  })
+
+  it("a jobHint the person has no offer for is ignored: the default CV", async () => {
+    const result = await fillForm({ userId: 2, page, fields: fileField, jobHint: "foreign" })
+    expect(result.values[0]).toMatchObject({ documentId: "cv1" })
+    expect(result.cv).toEqual({ id: "cv1", title: "CV PL", offer: null })
+  })
+
+  it("the CV found by the posting's address names its offer", async () => {
+    mocked(findJobByUrl).mockResolvedValue({
+      id: "job9",
+      title: "Staff Engineer",
+      company: { name: "Acme" },
+    })
+    mocked(tailoredCv).mockResolvedValue({ id: "cvUrl", title: "CV URL" })
+    const result = await fillForm({ userId: 2, page, fields: fileField })
+    expect(result.cv).toEqual({
+      id: "cvUrl",
+      title: "CV URL",
+      offer: { company: "Acme", title: "Staff Engineer" },
+    })
+  })
+
+  it("a LinkedIn pane's address finds the offer kept under /jobs/view/N/", async () => {
+    mocked(findJobByUrl).mockImplementation(async (url: string) =>
+      url === "https://www.linkedin.com/jobs/view/4492943331/"
+        ? { id: "jobLi", title: "Data Engineer", company: { name: "Xebia" } }
+        : null
+    )
+    mocked(tailoredCv).mockImplementation(async (_userId: number, jobId: string) =>
+      jobId === "jobLi" ? { id: "cvLi", title: "CV Xebia" } : null
+    )
+    const pane = {
+      ...page,
+      url: "https://www.linkedin.com/jobs/search-results/?currentJobId=4492943331&keywords=data",
+    }
+    const result = await fillForm({ userId: 2, page: pane, fields: fileField })
+    expect(result.cv).toEqual({
+      id: "cvLi",
+      title: "CV Xebia",
+      offer: { company: "Xebia", title: "Data Engineer" },
+    })
+  })
+
+  it("no hint, an ATS page of a listed offer by company and title gives that CV", async () => {
+    mocked(cvOfListedOffer).mockResolvedValue(forOffer)
+    const result = await fillForm({ userId: 2, page, fields: fileField })
+    expect(mocked(cvOfListedOffer).mock.calls[0][1]).toMatchObject({
+      company: "Acme",
+      title: "Staff Engineer",
+    })
+    expect(result.values[0]).toMatchObject({ documentId: "cvOffer" })
+    expect(result.cv?.offer).toEqual({ company: "Acme", title: "Staff Engineer" })
   })
 })

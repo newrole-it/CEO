@@ -23,8 +23,16 @@ export const LAB_ERASE_ATTEMPTS = 24
 /** The longest wait between two tries of a LAB_ERASE. Other tasks wait at most a minute. */
 export const LAB_ERASE_MAX_DELAY_MS = 30 * 60_000
 
+/** Tailor a CV for one offer of the apply list. Runs in its own loops (TAILOR_SLOTS), not the main one. */
+export const CV_TAILOR = "CV_TAILOR"
+/** How many CV_TAILOR tasks run at once in one process. */
+export const TAILOR_SLOTS = 2
+
 /** The task types newrole.it's background loop runs. The offer index's (@newrole/job-index) are not. */
-export const APP_TASKS = [SHEET_SYNC, GMAIL_SYNC, LAB_ERASE] as const
+export const APP_TASKS = [SHEET_SYNC, GMAIL_SYNC, LAB_ERASE, CV_TAILOR] as const
+
+/** What the main loop claims: everything but the slow CV_TAILOR, which has loops of its own. */
+export const MAIN_TASKS: readonly string[] = APP_TASKS.filter((type) => type !== CV_TAILOR)
 
 /** Mirror the person's applications to their Google Sheet soon. A pending task is reused. */
 export async function enqueueSheetSync(userId: number, client: Writer = db) {

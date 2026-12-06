@@ -9,6 +9,8 @@
 import { errorKey, localeOf, translator } from "./copy.js"
 import { offerKey, readOffer, statusText } from "./offer.js"
 import { formatDate } from "./i18n.js"
+import { adapterFor } from "./boards/index.js"
+import { downloadCv } from "./download.js"
 import { element, send, session } from "./page.js"
 
 export function startOffer(options = {}) {
@@ -145,6 +147,70 @@ export function startOffer(options = {}) {
     ui.host = host
   }
 
+  // -------------------------------------------------------------------- Easy Apply
+
+  /** LinkedIn's Easy Apply dialog (test/fixtures/linkedin-easyapply.html). Only found, never touched. */
+  const EASY_DIALOG = "[role='dialog'].jobs-easy-apply-modal"
+  const easy = { host: null, note: null, busy: false }
+  /** The host is placed beside the dialog; inside it the panel is not pinned to the corner. */
+  const EASY_STYLE = `${STYLE} .panel { position: static; right: auto; top: auto; width: auto; max-width: none; }`
+
+  function ensureEasy() {
+    if (easy.host) return
+    const host = document.createElement("div")
+    host.setAttribute("data-newrole", "easy")
+    const shadow = host.attachShadow({ mode: "closed" })
+    try {
+      const sheet = new CSSStyleSheet()
+      sheet.replaceSync(EASY_STYLE)
+      shadow.adoptedStyleSheets = [sheet]
+    } catch (_error) {
+      shadow.append(element("style", "", EASY_STYLE))
+    }
+    const panel = element("div", "panel")
+    panel.setAttribute("role", "status")
+    panel.setAttribute("aria-label", "newrole.it")
+    easy.note = element("div", "err")
+    easy.note.hidden = true
+    const button = element("button", "btn", t("easy.download"))
+    button.type = "button"
+    button.addEventListener("click", async () => {
+      const id = state.fit?.cv?.id
+      if (!id || easy.busy) return
+      easy.busy = true
+      easy.note.hidden = true
+      const result = await downloadCv(id, ({ type, ...rest }) => send(type, rest), document)
+      easy.busy = false
+      if (!result.ok) {
+        easy.note.textContent = t("easy.failed")
+        easy.note.hidden = false
+      }
+    })
+    panel.append(element("div", "head brand", "newrole.it"), button, easy.note)
+    shadow.append(panel)
+    document.documentElement.append(host)
+    easy.host = host
+  }
+
+  /**
+   * "Download CV" for the open offer next to an open Easy Apply dialog, as an element of its own
+   * outside the dialog, so the person can attach the file there. Nothing in the dialog is touched.
+   */
+  function syncEasy() {
+    const dialog = document.querySelector(EASY_DIALOG)
+    if (!dialog || !state.fit?.cv?.id) {
+      if (easy.host && easy.host.style.display !== "none") easy.host.style.display = "none"
+      return
+    }
+    ensureEasy()
+    const box = dialog.getBoundingClientRect()
+    const left = `${Math.max(8, Math.min(box.right + 12, window.innerWidth - 232))}px`
+    const top = `${Math.max(8, box.top)}px`
+    const style = easy.host.style
+    style.cssText = `position:fixed;z-index:2147483647;left:${left};top:${top};width:220px`
+    if (style.display === "none") style.display = ""
+  }
+
   function chip(application) {
     return element("span", `chip ${application.tone || ""}`, statusText(application, t))
   }
@@ -259,8 +325,25 @@ export function startOffer(options = {}) {
         nodes.push(element("div", "msg", t(key, summary.ats)))
       }
     }
+    const note = element("div", "err")
+    note.hidden = true
+    const download = element("button", "btn alt download", t("easy.download"))
+    download.type = "button"
+    download.addEventListener("click", async () => {
+      if (download.disabled) return
+      download.disabled = true
+      note.hidden = true
+      const result = await downloadCv(cv.id, ({ type, ...rest }) => send(type, rest), document)
+      download.disabled = false
+      if (!result.ok) {
+        note.textContent = t("easy.failed")
+        note.hidden = false
+      }
+    })
     nodes.push(
       appLink(cv.path, t("fit.openEditor"), "btn"),
+      download,
+      note,
       appLink(cv.matchPath, t("fit.openMatch"), "link")
     )
     return nodes
@@ -344,6 +427,12 @@ export function startOffer(options = {}) {
       }
     } else if (data.kind === "invalid" || data.kind === "limited") {
       state.fitNote = { text: t(`fit.${data.kind}`) }
+    } else if (data.kind === "needs-text") {
+      // A LinkedIn offer without its text: nothing runs until the person opens it in the pane.
+      state.fitJobId = data.jobId
+      state.fitNote = { text: t("fit.needs-text") }
+      await refreshFit()
+      return
     } else {
       state.fitJobId = data.jobId
       await refreshFit()
@@ -353,6 +442,11 @@ export function startOffer(options = {}) {
   }
 
   function render() {
+    renderPanel()
+    syncEasy()
+  }
+
+  function renderPanel() {
     const applied = state.data?.applied
     const others = state.data?.sameCompany ?? []
     const fit = fitShown()
@@ -386,8 +480,25 @@ export function startOffer(options = {}) {
     state.data = result.ok ? result.data : null
     state.marked = Boolean(state.data?.applied || state.data?.sameCompany?.length)
     state.fit = fit.ok ? (fit.data ?? null) : null
+    if (fit.ok) tellApplyFrom(state.fit?.offer?.jobId ?? null)
     render()
     followRun()
+  }
+
+  /**
+   * Which listed offer this tab shows, for the form filler: the background keeps it for the tab
+   * and for tabs opened from it, and checks that the offer is on the apply list. A board offer
+   * the person does not keep clears it; pages that are no list board leave it alone.
+   */
+  function tellApplyFrom(jobId) {
+    if (!jobId) {
+      let board = null
+      try {
+        board = adapterFor(new URL(location.href))
+      } catch (_error) {}
+      if (!board) return
+    }
+    void send("applyFrom", { jobId })
   }
 
   function forget() {
@@ -406,6 +517,11 @@ export function startOffer(options = {}) {
   }
 
   function scan() {
+    scanOffer()
+    syncEasy()
+  }
+
+  function scanOffer() {
     if (location.href !== state.href) {
       // Single-page navigation: a new offer, or none.
       state.href = location.href

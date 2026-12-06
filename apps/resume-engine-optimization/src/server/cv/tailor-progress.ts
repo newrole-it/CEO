@@ -29,6 +29,14 @@ function sweep(now: number) {
   while (map.size > MAX_RUNS) map.delete(map.keys().next().value as string)
 }
 
+/** The steps with this update in place of the step's earlier one, in the order the steps run. */
+export function mergeStep(steps: readonly StepUpdate[], update: StepUpdate): StepUpdate[] {
+  const merged = steps.filter((entry) => entry.step !== update.step)
+  merged.push(update)
+  merged.sort((a, b) => ORDER.indexOf(a.step) - ORDER.indexOf(b.step))
+  return merged
+}
+
 /** Records the steps of one run of one person; undefined when the caller does not follow it. */
 export function progressReporter(userId: number, runId?: string): StepReporter | undefined {
   if (!runId) return undefined
@@ -38,10 +46,7 @@ export function progressReporter(userId: number, runId?: string): StepReporter |
     sweep(now)
     const map = runs()
     const run = map.get(key) ?? { steps: [], touched: now }
-    const steps = run.steps.filter((entry) => entry.step !== update.step)
-    steps.push(update)
-    steps.sort((a, b) => ORDER.indexOf(a.step) - ORDER.indexOf(b.step))
-    map.set(key, { steps, touched: now })
+    map.set(key, { steps: mergeStep(run.steps, update), touched: now })
   }
 }
 
