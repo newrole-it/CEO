@@ -433,6 +433,37 @@ async function handle(message, sender) {
         method: "POST",
         body: JSON.stringify({ url: message.url, locale: message.locale }),
       })
+    case "applyAdd":
+      return api("/api/ext/apply-list", {
+        method: "POST",
+        body: JSON.stringify({
+          items: message.items,
+          locale: localeOf(message.locale ?? navigator.language),
+        }),
+      })
+    case "applyText":
+      return api("/api/ext/apply-list/text", {
+        method: "POST",
+        body: JSON.stringify({
+          url: message.url,
+          text: message.text,
+          locale: localeOf(message.locale ?? navigator.language),
+        }),
+      })
+    case "applyList":
+      return api("/api/ext/apply-list")
+    case "applyRemove":
+      return api(`/api/ext/apply-list?jobId=${encodeURIComponent(String(message.jobId ?? ""))}`, {
+        method: "DELETE",
+      })
+    case "applyAnyway":
+      return api("/api/ext/apply-list/anyway", {
+        method: "POST",
+        body: JSON.stringify({
+          jobId: message.jobId,
+          locale: localeOf(message.locale ?? navigator.language),
+        }),
+      })
     case "offerStatus": {
       const result = await api(statusPath(message.offer))
       if (tabId != null) await setOfferBadge(tabId, result.ok ? result.data : null)

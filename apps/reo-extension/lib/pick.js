@@ -1,0 +1,131 @@
+/**
+ * The list frame: on a page of offers, one checkbox per card and a bar "Add selected (n)" that
+ * sends the ticked offers to the app. The extension clicks only its own checkbox and bar; it
+ * never clicks, types into or dispatches events on the page's own elements.
+ */
+import { adapterFor } from "./boards/index.js"
+import { localeOf, translator } from "./copy.js"
+import { pluralKind } from "./i18n.js"
+
+const CHUNK = 25
+const DEBOUNCE_MS = 300
+const CODES = ["queued", "ready", "maybe-ready", "needs-text", "applied", "invalid"]
+
+function defaultSend(message) {
+  return chrome.runtime.sendMessage(message)
+}
+
+export function startPick({ doc = document, send = defaultSend, href } = {}) {
+  const locale = localeOf(navigator.language)
+  const t = translator(locale)
+  let adapter = null
+  try {
+    adapter = adapterFor(new URL(href ?? doc.location.href))
+  } catch (_error) {
+    adapter = null
+  }
+  if (!adapter || !doc.body) return null
+
+  /** Ticked offers by URL, for the life of the tab. */
+  const ticks = new Map()
+  const handled = new WeakSet()
+  const boxes = new Map()
+  let sending = false
+
+  const bar = doc.createElement("button")
+  bar.type = "button"
+  bar.setAttribute("data-nr-bar", "")
+  bar.style.cssText =
+    "position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:2147483000;" +
+    "padding:10px 18px;border:0;border-radius:999px;background:#5b3df5;color:#fff;" +
+    "font:600 14px system-ui,sans-serif;box-shadow:0 4px 16px rgba(0,0,0,.3);cursor:pointer;display:none"
+  doc.body.appendChild(bar)
+
+  function renderBar(note) {
+    const n = ticks.size
+    bar.textContent = note ?? t(`pick.add.${pluralKind(n, locale)}`, { n })
+    bar.style.display = n > 0 || note ? "" : "none"
+    bar.disabled = sending
+  }
+
+  function label(el, text) {
+    let node = el.querySelector(":scope > [data-nr-pick-label]")
+    if (!node) {
+      node = doc.createElement("span")
+      node.setAttribute("data-nr-pick-label", "")
+      node.style.cssText =
+        "position:absolute;top:8px;right:8px;z-index:2147483000;padding:2px 8px;border-radius:6px;" +
+        "background:#fff;color:#222;border:1px solid #bbb;font:12px system-ui,sans-serif"
+      el.appendChild(node)
+    }
+    node.textContent = text
+  }
+
+  function decorate(card) {
+    const { el, url, title, company } = card
+    if (handled.has(el)) return
+    handled.add(el)
+    // A copy of a decorated card (a re-render, a clone) carries our nodes without our listeners.
+    for (const stale of el.querySelectorAll("[data-nr-pick], [data-nr-pick-label]")) stale.remove()
+    if (doc.defaultView?.getComputedStyle(el).position === "static") el.style.position = "relative"
+    const box = doc.createElement("input")
+    box.type = "checkbox"
+    box.setAttribute("data-nr-pick", "")
+    box.checked = ticks.has(url)
+    box.style.cssText =
+      "position:absolute;top:8px;left:8px;z-index:2147483000;width:18px;height:18px;cursor:pointer"
+    box.addEventListener("change", () => {
+      if (box.checked) ticks.set(url, { url, title, company })
+      else ticks.delete(url)
+      renderBar()
+    })
+    el.appendChild(box)
+    boxes.set(url, box)
+  }
+
+  function scan() {
+    for (const card of adapter.cards(doc)) decorate(card)
+    renderBar()
+  }
+
+  function mark(url, text) {
+    for (const card of adapter.cards(doc)) if (card.url === url) label(card.el, text)
+  }
+
+  bar.addEventListener("click", async () => {
+    if (sending || ticks.size === 0) return
+    sending = true
+    renderBar()
+    const items = [...ticks.values()]
+    for (let from = 0; from < items.length; from += CHUNK) {
+      const chunk = items.slice(from, from + CHUNK)
+      const reply = await send({
+        type: "applyAdd",
+        locale,
+        items: chunk.map(({ url, title, company }) => ({ url, title, company })),
+      })
+      const results = reply?.ok ? reply.data?.results : null
+      if (!Array.isArray(results)) {
+        for (const item of chunk) mark(item.url, t("pick.limited"))
+        continue
+      }
+      for (const result of results) {
+        if (CODES.includes(result.code)) mark(result.url, t(`pick.code.${result.code}`))
+        ticks.delete(result.url)
+        const box = boxes.get(result.url)
+        if (box) box.checked = false
+      }
+    }
+    sending = false
+    renderBar()
+  })
+
+  let timer = null
+  const observer = new MutationObserver(() => {
+    if (timer) clearTimeout(timer)
+    timer = setTimeout(scan, DEBOUNCE_MS)
+  })
+  observer.observe(doc.body, { childList: true, subtree: true })
+  scan()
+  return { scan, stop: () => observer.disconnect() }
+}

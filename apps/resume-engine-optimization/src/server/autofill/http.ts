@@ -120,7 +120,7 @@ export function corsHeaders(request: Request): Record<string, string> {
   if (origin && /^chrome-extension:\/\/[a-z0-9]+$/i.test(origin)) {
     headers["Access-Control-Allow-Origin"] = origin
     headers["Access-Control-Allow-Headers"] = "Authorization, Content-Type"
-    headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
+    headers["Access-Control-Allow-Methods"] = "GET, POST, DELETE, OPTIONS"
     headers["Access-Control-Max-Age"] = "600"
   }
   return headers

@@ -1,0 +1,22 @@
+/**
+ * Adapters for the pages that list offers. The frame (lib/pick.js) knows nothing about a board's
+ * markup; an adapter finds the cards and, on an open offer, the offer itself.
+ *
+ * @typedef {{ el: Element, url: string, title: string | null, company: string | null }} Card
+ * @typedef {{ url: string, title: string | null, company: string | null, text: string, whole: boolean }} OpenOffer
+ * @typedef {object} Adapter
+ * @property {string} id
+ * @property {(url: URL) => boolean} matches
+ * @property {(root: ParentNode) => Card[]} cards
+ * @property {(doc: Document) => OpenOffer | null} [openOffer]
+ * @property {(doc: Document) => Element | null} [applyButton]
+ */
+import { justjoin } from "./justjoin.js"
+
+/** Tasks 7 and 8 append the other boards. */
+export const ADAPTERS = [justjoin]
+
+/** @param {URL} url @returns {Adapter | null} */
+export function adapterFor(url) {
+  return ADAPTERS.find((adapter) => adapter.matches(url)) ?? null
+}

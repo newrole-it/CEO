@@ -290,6 +290,16 @@ const pl = {
     "Ocena pokaże, jak ten profil czytają rekruterzy i czego brakuje mu wobec ofert dla Ciebie.",
   "linkedin.start": "Oceń mój profil",
   "linkedin.working": "Czytam profil i oceniam go. To może potrwać kilkanaście sekund…",
+  "pick.add.one": "Dodaj zaznaczoną ofertę ({n})",
+  "pick.add.few": "Dodaj zaznaczone oferty ({n})",
+  "pick.add.many": "Dodaj zaznaczone oferty ({n})",
+  "pick.code.queued": "Dodana, CV w przygotowaniu",
+  "pick.code.ready": "Dodana, CV gotowe",
+  "pick.code.maybe-ready": "Dodana, sprawdź, czy CV jest gotowe",
+  "pick.code.needs-text": "Dodana, brakuje treści oferty",
+  "pick.code.applied": "Już aplikowano",
+  "pick.code.invalid": "Nie udało się dodać tej oferty",
+  "pick.limited": "Nie udało się dodać ofert. Spróbuj ponownie.",
 }
 
 /** @type {Record<keyof typeof pl, string>} */
@@ -577,6 +587,16 @@ const en = {
     "The score shows how recruiters read this profile and what it lacks compared with offers for you.",
   "linkedin.start": "Score my profile",
   "linkedin.working": "Reading the profile and scoring it. This can take several seconds…",
+  "pick.add.one": "Add selected offer ({n})",
+  "pick.add.few": "Add selected offers ({n})",
+  "pick.add.many": "Add selected offers ({n})",
+  "pick.code.queued": "Added, CV in progress",
+  "pick.code.ready": "Added, CV ready",
+  "pick.code.maybe-ready": "Added, check whether the CV is ready",
+  "pick.code.needs-text": "Added, the offer text is missing",
+  "pick.code.applied": "Already applied",
+  "pick.code.invalid": "This offer could not be added",
+  "pick.limited": "The offers could not be added. Try again.",
 }
 
 export const COPY = { pl, en }
