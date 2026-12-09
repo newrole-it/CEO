@@ -19,7 +19,7 @@
     "typecheck": "tsc --noEmit -p ."
   },
   "dependencies": {
-    "lucide-react": "1.83.0"
+    "lucide-react": "1.88.0"
   },
   "peerDependencies": {
     "next": "^16.0.0",
