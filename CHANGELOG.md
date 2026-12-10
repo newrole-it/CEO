@@ -6,6 +6,22 @@ When you change something people can notice, add a line under Unreleased in the 
 
 ## Unreleased
 
+### Added
+
+- Side panel in the Chrome extension. It stays open next to the page and shows the application in the tab you are looking at: the form's fields, with the AI drafts to check and the empty required fields first. In its chat you say how to answer: a message about the whole application ("I expect 25,000 PLN on B2B, I can start in March") is kept as an instruction and the drafts already in the form are written again; click a field in the form or in the panel and the next message rewrites only that field. An instruction can be kept for every application. The instructions stay in the browser and go to the app only with a fill.
+- Applications in progress, in the side panel: every offer on your apply list with its CV's state, the tab it is open in and how far its form is (open, filled with drafts to check, sent). "Apply" opens the offer in a new tab, "Go to the tab" returns to a form that is waiting.
+- A form opened from an offer on your apply list fills by itself, without a click on "Fill". You still send every form yourself, and a switch in the side panel turns this off.
+
+### Changed
+
+- The file of a CV or cover letter written for an offer has the company in its name, for example Jan_Kowalski_CV_Acme.pdf.
+- With your instructions, answers are drafted by the model instead of being copied from the answer bank, so they are marked as drafts to check.
+- The extension needs Chrome 116 or newer.
+
+### Fixed
+
+- "Tailor CV" in the extension no longer ends with nothing saved when newrole.it cannot read the page by itself: when the page names the company and the role, the offer is added to your offers and your apply list from them.
+
 ## 0.3.0 (2026-12-06)
 
 ### Added

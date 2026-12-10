@@ -53,6 +53,7 @@ describe("the extension's code", () => {
       .map((name) => join("lib", name)),
     join("entrypoints", "popup", "index.html"),
     join("entrypoints", "options", "index.html"),
+    join("entrypoints", "sidepanel", "index.html"),
     "wxt.config.ts",
   ]
 

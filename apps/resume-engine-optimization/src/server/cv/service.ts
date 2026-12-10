@@ -619,7 +619,8 @@ export async function cvPdf(
   if (!content) return null
   const language = cvLocale(row.language)
   const docType = row.docType === "LETTER" ? "LETTER" : "CV"
-  const name = documentPdfName(content, docType, language)
+  // a document written for an offer is named after the offer's company
+  const name = documentPdfName(content, docType, language, row.jobId ? row.targetCompany : null)
   let bytes: Buffer
   if (row.pdf && row.pdfUpdatedAt && row.pdfUpdatedAt >= row.updatedAt) {
     bytes = Buffer.from(row.pdf)

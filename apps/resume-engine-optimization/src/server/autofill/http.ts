@@ -14,6 +14,9 @@ export const LIMITS = {
   pageTitle: 500,
   url: 2_000,
   options: 200,
+  /** MAX_GUIDANCE and MAX_INSTRUCTION in src/server/answers/draft.ts */
+  guidance: 4000,
+  instruction: 2000,
   /** Whole request body */
   body: 2_000_000,
 } as const
@@ -93,6 +96,18 @@ export const FillBodySchema = z.object({
   fields: z.array(FormFieldSchema).max(LIMITS.fields),
   /** The offer the person came from: its CV goes in the file field */
   jobHint: z.string().trim().max(64).optional(),
+  /** The person's instructions for this application's answers, typed in the side panel */
+  guidance: optionalCapped(LIMITS.guidance),
+})
+
+export const AnswerBodySchema = z.object({
+  page: PageSchema,
+  field: FormFieldSchema,
+  /** What the person asked for in this field */
+  instruction: capped(LIMITS.instruction).refine((value) => value.trim().length > 0),
+  /** The field's value now */
+  current: optionalCapped(LIMITS.value),
+  guidance: optionalCapped(LIMITS.guidance),
 })
 
 export const SubmittedBodySchema = z.object({

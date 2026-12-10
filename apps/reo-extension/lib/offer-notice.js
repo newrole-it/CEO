@@ -12,6 +12,8 @@ import { formatDate } from "./i18n.js"
 import { adapterFor } from "./boards/index.js"
 import { downloadCv } from "./download.js"
 import { element, send, session } from "./page.js"
+import { pageInfo } from "./form.js"
+import { isBoardHost } from "./hosts.js"
 
 export function startOffer(options = {}) {
   if (globalThis.__newRoleOffer) return
@@ -407,6 +409,37 @@ export function startOffer(options = {}) {
     followRun()
   }
 
+  /**
+   * The app could not read this address by itself, but the open page names the company and the
+   * role: the offer goes on the apply list from them, as a ticked card of a results list does, so
+   * "Dopasuj CV" never ends with nothing kept. The page's text goes with it only outside the job
+   * boards, whose pages the app reads itself and does not keep.
+   */
+  async function listFromPage(asked) {
+    const offer = state.offer
+    if (!offer?.company || !offer.title) return false
+    const text = isBoardHost(location.hostname) ? "" : pageInfo(document, location.href).text
+    const result = await send("applyAdd", {
+      items: [
+        {
+          url: offer.url,
+          title: offer.title.slice(0, 200),
+          company: offer.company.slice(0, 120),
+          ...(text ? { text } : {}),
+        },
+      ],
+      locale,
+    })
+    if (state.asked !== asked) return true
+    const answer = result.ok ? result.data?.results?.[0] : null
+    if (!answer?.jobId) return false
+    state.starting = false
+    state.fitJobId = answer.jobId
+    if (answer.code === "needs-text") state.fitNote = { text: t("fit.needs-text") }
+    await refreshFit()
+    return true
+  }
+
   async function startTailor() {
     const asked = state.asked
     if (!state.offer || state.starting) return
@@ -420,6 +453,9 @@ export function startOffer(options = {}) {
     if (!data) {
       const code = result.status === 401 ? "not-connected" : result.error
       state.fitNote = { text: t(errorKey(code)) }
+    } else if (data.kind === "draft" && (await listFromPage(asked))) {
+      // Kept from what the page itself names; refreshFit below shows it as the person's offer.
+      return
     } else if (data.kind === "draft") {
       state.fitNote = {
         text: t("fit.draft"),

@@ -49,7 +49,7 @@ Po kliknięciu rozszerzenie wysyła adres otwartej karty (`POST /api/ext/tailor`
 
 - Oferta, która ma już dopasowane CV, pokazuje ten wynik od razu. Nic nie uruchamia się drugi raz; kolejną rundę robisz w panelu dopasowania w aplikacji.
 - Zanim klikniesz, rozszerzenie nie woła modelu: pyta tylko, czy ta oferta jest już Twoja.
-- Gdy aplikacja nie umie sama odczytać strony, panel daje link „Sprawdź ofertę w newrole.it”, gdzie sprawdzasz firmę, stanowisko i treść.
+- Gdy aplikacja nie umie sama odczytać strony, ale strona podaje firmę i stanowisko, oferta i tak trafia do Twoich ofert i na listę do aplikowania, z firmą i stanowiskiem ze strony; poza portalami z ofertami rozszerzenie wysyła wtedy też tekst otwartej strony (do 12 000 znaków), z którego powstaje CV. Gdy strona ich nie podaje, panel daje link „Sprawdź ofertę w newrole.it”, gdzie sprawdzasz firmę, stanowisko i treść.
 
 ## Dodaj ofertę do newrole.it
 
@@ -64,6 +64,21 @@ Dopasowanie robi worker aplikacji. Domyślnie działa w serwerze Next. Możesz g
 LinkedIn, ostrożnie: zaznaczona karta trafia na listę z tytułem, firmą i adresem z karty, ze stanem „potrzebny tekst oferty”. Tekst oferty rozszerzenie wysyła dopiero wtedy, gdy sam otworzysz ofertę (panel szczegółów albo strona oferty) i opis jest na stronie cały. Działa to dla każdej oferty z listy w stanie „potrzebny tekst oferty”, także dodanej w innej karcie albo przed odświeżeniem strony: rozszerzenie pyta aplikację o listę, gdy zaczyna działać na stronie i gdy LinkedIn zmienia adres. Którą ofertę pokazuje panel, rozszerzenie wie tylko z adresu strony (`currentJobId=` albo `/jobs/view/…`). Niczego nie otwiera, nie przewija, nie klika (także „pokaż więcej”) i nie pobiera. Gdy opis jest zwinięty, przy pasku pojawia się prośba, żebyś go rozwinął. W oknie Easy Apply rozszerzenie niczego nie wypełnia i w oknie niczego nie zmienia: obok okna jest panel z przyciskiem „Pobierz CV”, a plik dołączasz sam.
 
 Po „Aplikuj” na ofercie z listy rozszerzenie pamięta, którą ofertę z listy karta pokazuje (w `chrome.storage.session`, do 2 godzin), także dla kart otwartych z niej. Przy wypełnianiu formularza dołącza wtedy CV napisane pod tę ofertę, a panel mówi, pod którą.
+
+## Panel boczny: wypełnianie, wskazówki i aplikacje w toku
+
+Panel boczny Chrome otwierasz przyciskiem „Otwórz panel boczny” w popupie albo w panelu formularza na stronie. Zostaje otwarty, gdy przechodzisz między kartami, i zawsze pokazuje kartę, na którą patrzysz. Wymaga Chrome 116 lub nowszego.
+
+- **Ta karta.** Firma i stanowisko, przycisk „Wypełnij formularz” i pola formularza w trzech grupach: szkice AI do sprawdzenia, puste wymagane pola i pozostałe. Kliknięcie pola przewija do niego stronę.
+- **Jak odpowiadać.** Piszesz jak w czacie. Wiadomość bez wskazanego pola to wskazówka dla tej aplikacji, np. „oczekuję 25 000 zł na B2B, mogę zacząć od marca”: zostaje zapisana i szkice, które są już w formularzu, powstają od nowa jednym wywołaniem modelu. Z zaznaczonym „Pamiętaj to dla każdej aplikacji” wskazówka dotyczy wszystkich przyszłych formularzy. Gdy klikniesz pole w formularzu albo na liście w panelu, następna wiadomość dotyczy tylko tego pola („krócej”, „wspomnij o migracji”) i pole dostaje nową odpowiedź, także wtedy, gdy coś już w nim było. To jedyne miejsce, w którym rozszerzenie nadpisuje wartość pola, i tylko dla pola, które wskazałeś. Zapisane wskazówki możesz poprawić pod „Zapisane wskazówki”.
+- **Aplikacje w toku.** Każda oferta z listy do aplikowania ze stanem CV, kartą, w której jest otwarta, i etapem formularza (otwarty, wypełniony ze szkicami do sprawdzenia, wysłany). „Aplikuj” otwiera ofertę w nowej karcie, która pamięta swoją ofertę; „Przejdź do karty” wraca do karty, w której formularz już czeka; „Pobierz CV” zapisuje plik. Niżej są formularze otwarte poza listą.
+- **Samo wypełnianie.** Gdy karta pochodzi z oferty z listy do aplikowania (otwartej z panelu albo z portalu), formularz wypełnia się sam, raz na adres, bez klikania „Wypełnij”. Na innych stronach nic nie dzieje się samo. Przełącznik „Wypełniaj sam formularze ofert z listy” to wyłącza. Przycisku „Aplikuj” na portalu rozszerzenie nie klika i formularza nigdy nie wysyła: to zawsze robisz Ty.
+
+Ze wskazówkami aplikacja nie bierze gotowej odpowiedzi z bazy odpowiedzi: model pisze szkic i widzi dawne odpowiedzi jako wzór, więc takie pola mają żółtą ramkę i trzeba je sprawdzić. Wskazówki są w `chrome.storage.local` (jedna dla wszystkich aplikacji i po jednej dla 100 ostatnich aplikacji), a rozmowa i stan kart w `chrome.storage.session`, czyli do zamknięcia przeglądarki. Aplikacja wskazówek nie zapisuje.
+
+Plik CV napisanego pod ofertę ma w nazwie firmę, np. `Jan_Kowalski_CV_Acme.pdf`; CV ogólne nazywa się jak dotąd `Jan_Kowalski_CV.pdf`.
+
+Otwieranie panelu z przycisku na stronie i samo wypełnianie nie zostały sprawdzone w żywym Chrome, tylko w testach z atrapą `chrome.*`.
 
 ## Status aplikacji na ofercie
 
@@ -102,10 +117,13 @@ Rozszerzenie nie ma uprawnień do Gmaila: skrypt trafia do karty dopiero po klik
 Tylko do Twojej aplikacji (domyślnie `127.0.0.1:43123`):
 
 - Przy wypełnianiu: etykiety pól formularza, adres i tytuł strony oraz do 12 000 znaków tekstu strony. Gdy ta karta pokazywała ofertę z listy do aplikowania albo otworzyłeś ją z karty z taką ofertą, także identyfikator tej oferty w newrole.it (`jobHint`), żeby pole na plik dostało CV dopasowane do niej; rozszerzenie pamięta go dla karty najwyżej 2 godziny. Gdy formularz ma pole na list motywacyjny, aplikacja czyta ofertę spod tego adresu sama (API systemu rekrutacji albo dane `JobPosting` strony, z limitem odczytów linków na godzinę).
+- Przy wypełnianiu, gdy masz zapisane wskazówki w panelu bocznym: także ich tekst (dla każdej aplikacji i dla tej jednej), do 4000 znaków.
+- Gdy w panelu bocznym prosisz o napisanie jednego pola od nowa: adres, tytuł i tekst strony, etykietę i opcje tego pola, Twoje polecenie, zapisane wskazówki i to, co pole teraz zawiera. Zawartości pola z danymi kontaktowymi nie wysyła.
 - Po wysłaniu aplikacji: adres, tytuł i tekst strony oraz odpowiedzi na pytania o pracę, w tym podane wynagrodzenie, okres wypowiedzenia i datę rozpoczęcia. Danych kontaktowych, linków do profili i plików nie wysyła.
 - Sprawdzenie „już aplikowano”: adres otwartej strony oraz firma i stanowisko, jeśli strona je podaje (na znanych ATS tytuł okna). Dzieje się to na znanych ATS i portalach z ofertami, a przy zgodzie na wszystkie strony także na innych. Na LinkedIn tylko na stronach ofert (`/jobs/view/…` albo `currentJobId=` w adresie), nigdy na profilach, w feedzie ani w wiadomościach.
 - Po kliknięciu „Dodaj tę ofertę do newrole.it”: adres otwartej karty. Ofertę czyta aplikacja.
 - Po kliknięciu „Dopasuj CV”: adres otwartej karty i język przeglądarki (pl albo en). Ofertę czyta aplikacja. Gdy aplikacja zna ofertę z LinkedIn, ale nie ma jej tekstu, nic się nie uruchamia: oferta trafia na listę do aplikowania, a panel prosi, żebyś otworzył ją w panelu obok wyników wyszukiwania. Pytanie, czy oferta jest już Twoja, idzie razem ze sprawdzeniem „już aplikowano” i niesie tylko adres strony.
+- Po kliknięciu „Dopasuj CV” na stronie, której aplikacja nie umie sama odczytać: adres, firmę i stanowisko ze strony, a poza portalami z ofertami i LinkedIn także tekst strony.
 - Po kliknięciu „Dodaj zaznaczone oferty” na liście ofert: adres, tytuł i firma każdej zaznaczonej karty, po 25 w jednym żądaniu. Rozszerzenie nie wysyła treści ofert. Ofertę z justjoin.it albo theprotocol.it aplikacja czyta sama, raz, gdy zadanie w tle dopasowuje do niej CV (z limitem odczytów linków na godzinę), i nie zapisuje jej treści. Ofert z LinkedIn aplikacja nie czyta.
 - Na LinkedIn, dla oferty z listy, którą sam otworzysz: adres i tekst tej oferty z otwartego panelu. Nic z innych miejsc LinkedIn.
 - Na Twoim profilu LinkedIn: adres profilu i tekst jego sekcji widoczny na stronie. Nic z innych stron LinkedIn ani z cudzych profili.

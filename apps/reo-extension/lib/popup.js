@@ -454,6 +454,16 @@ async function init() {
   $("help").href = `${base}/features#extension`
 
   $("fill").addEventListener("click", () => void act("fillTab", $("fill"), t("popup.fill.working")))
+  // Chrome opens the side panel only in answer to a click, so the window is looked up before it:
+  // nothing is awaited between the click and open().
+  const here = chrome.sidePanel?.open ? await chrome.windows?.getCurrent().catch(() => null) : null
+  show("panel", here?.id != null)
+  $("panel").addEventListener("click", () => {
+    void chrome.sidePanel.open({ windowId: here.id }).then(
+      () => window.close(),
+      () => say(t("err.generic"), "err")
+    )
+  })
   $("save").addEventListener("click", () => void act("saveTab", $("save"), t("popup.saving")))
   $("addOffer").addEventListener("click", () => void addOffer($("addOffer"), base))
 

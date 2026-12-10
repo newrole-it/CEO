@@ -46,6 +46,10 @@ export type DraftQuestion = {
   maxChars?: number
   /** Select / radio options: the draft must be one of them, verbatim */
   options?: string[]
+  /** What the person asked for in this one answer; with it no stored answer is reused verbatim */
+  instruction?: string
+  /** The answer in the field now, which the instruction is about */
+  current?: string
 }
 
 export type DraftContext = {

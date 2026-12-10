@@ -18,6 +18,7 @@ export const POST = withToken(async (request, { userId }) => {
     page: body.page,
     fields: body.fields,
     jobHint: body.jobHint,
+    guidance: body.guidance,
   })
   return jsonResponse(request, result)
 })

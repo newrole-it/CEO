@@ -54,3 +54,11 @@ export const PAIR_MATCHES = [
   "http://localhost:43123/connect/extension*",
   "http://localhost:43123/setup*",
 ]
+
+const BOARD_HOST =
+  /(^|\.)(justjoin\.it|nofluffjobs\.com|pracuj\.pl|theprotocol\.it|bulldogjob\.pl|bulldogjob\.com|linkedin\.com)$/i
+
+/** A job board or LinkedIn: the hosts of JOB_BOARD_MATCHES and LINKEDIN_MATCHES. */
+export function isBoardHost(hostname) {
+  return BOARD_HOST.test(String(hostname || ""))
+}

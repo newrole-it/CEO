@@ -27,6 +27,10 @@ export function startContent() {
     config: { connected: false, apiBase: "http://127.0.0.1:43123", autoTrack: true },
     root: null,
     kinds: {},
+    // Where each filled field's value came from, by field key: for the side panel's list.
+    sources: {},
+    autoFor: null,
+    focusKey: null,
     job: null,
     sent: false,
     busy: false,
@@ -35,6 +39,8 @@ export function startContent() {
     statusFor: null,
     // Answers from earlier steps of the form. In memory only: page scripts can read sessionStorage.
     earlier: [],
+    filled: false,
+    told: false,
     cvId: null,
     downloading: false,
     stepDialog: null,
@@ -90,6 +96,7 @@ export function startContent() {
     list: null,
     toast: null,
     download: null,
+    side: null,
   }
 
   function ensurePanel() {
@@ -136,7 +143,21 @@ export function startContent() {
     ui.list = element("ul", "list hidden")
     ui.toast = element("div", "ok hidden")
     ui.toast.setAttribute("role", "status")
-    panel.append(head, ui.main, ui.save, ui.download, ui.message, ui.letter, ui.list, ui.toast)
+    ui.side = element("button", "link", t("fill.side"))
+    ui.side.type = "button"
+    // The click is what lets the side panel open; the service worker opens it for this tab.
+    ui.side.addEventListener("click", () => void send("openPanel", {}))
+    panel.append(
+      head,
+      ui.main,
+      ui.save,
+      ui.download,
+      ui.message,
+      ui.letter,
+      ui.list,
+      ui.toast,
+      ui.side
+    )
     shadow.append(panel)
     document.documentElement.append(host)
     ui.host = host
@@ -298,6 +319,7 @@ export function startContent() {
       }
       const summary = await applyValues(collection, result.data)
       say(summaryText(summary, result.data.applied, result.data.cv?.offer))
+      state.filled = true
       showDownload(result.data.cv?.id)
       showDrafts(summary.drafts)
       if (result.data.job) {
@@ -320,7 +342,153 @@ export function startContent() {
     } finally {
       state.busy = false
       refreshPanel()
+      tellPanel()
     }
+  }
+
+  // -------------------------------------------------------------------- the side panel
+
+  function describe() {
+    const root = currentRoot(state.forced)
+    return root ? F.describeFields(F.collectFields(root), state.sources) : []
+  }
+
+  /** Where this tab's application stands, for the side panel's list of applications. */
+  function tellPanel() {
+    // A sent form is reported by the service worker; nothing here may say otherwise.
+    if (!state.config.connected || window.innerWidth < 250 || state.sent) return
+    const fields = describe()
+    if (!fields.length && !state.filled) return
+    void send("tabState", {
+      stage: state.filled ? "filled" : "form",
+      drafts: fields.filter((field) => field.source === "ai" && field.value).length,
+      empty: fields.filter((field) => field.required && !field.value).length,
+      company: state.job?.company || "",
+      title: state.job?.title || "",
+      url: location.href,
+    })
+  }
+
+  /**
+   * One field written again the way the person asked in the side panel. This is the only place a
+   * value the field already holds is replaced, and only for the field the person named.
+   */
+  async function rework(key, instruction) {
+    if (state.busy) return { ok: false, error: "busy" }
+    const root = currentRoot(true)
+    const collection = root ? F.collectFields(root) : null
+    const entry = collection ? collection.entries.get(key) : null
+    if (!entry || F.neverTouch(entry.field) || entry.field.type === "file")
+      return { ok: false, error: "no-field" }
+    state.busy = true
+    refreshPanel()
+    try {
+      if (entry.kind === "combobox") await F.enrichComboboxes(new Map([[key, entry]]))
+      const current = String(F.readValue(entry) || "")
+      const result = await send("answer", {
+        page: pageFacts(),
+        field: entry.field,
+        instruction,
+        // What a contact field holds never leaves the page (/privacy), as at submission.
+        current: F.isContactField(entry.field) ? "" : current,
+      })
+      if (!result.ok) return { ok: false, error: result.error, status: result.status }
+      if (result.data?.code !== "ok") return { ok: false, error: result.data?.code || "empty" }
+      if (!entry.el?.isConnected && entry.kind !== "group") return { ok: false, error: "no-field" }
+      const outcome = await F.fillEntry(entry, result.data.value, { replace: true })
+      if (outcome !== "filled") return { ok: false, error: "no-option" }
+      state.kinds[key] = result.data.kind
+      state.sources[key] = "ai"
+      mark(entry, "ai")
+      return { ok: true, value: String(F.readValue(entry) || ""), before: current }
+    } finally {
+      state.busy = false
+      refreshPanel()
+      tellPanel()
+    }
+  }
+
+  /**
+   * The drafts already in the form written again, after the person gave a new instruction for
+   * the application: one call for all of them. The cover letter is left alone (it is written
+   * apart and takes minutes), and so is everything the person typed or the profile filled.
+   */
+  async function redraft() {
+    if (state.busy) return { ok: false, error: "busy" }
+    const root = currentRoot(true)
+    if (!root) return { ok: false, error: "no-form" }
+    const collection = F.collectFields(root)
+    const keys = [...collection.entries.keys()].filter(
+      (key) =>
+        (state.sources[key] === "ai" || state.sources[key] === "answers") &&
+        state.kinds[key] !== "coverLetter" &&
+        !F.neverTouch(collection.entries.get(key).field)
+    )
+    if (!keys.length) return { ok: true, changed: 0 }
+    state.busy = true
+    refreshPanel()
+    try {
+      const wanted = new Map(keys.map((key) => [key, collection.entries.get(key)]))
+      await F.enrichComboboxes(wanted)
+      const fields = keys.map((key) => collection.entries.get(key).field)
+      const result = await send("fill", { page: pageFacts(), fields })
+      if (!result.ok) return { ok: false, error: result.error, status: result.status }
+      let changed = 0
+      for (const value of result.data.values) {
+        const entry = wanted.get(value.key)
+        if (!entry || !value.value || (value.source !== "ai" && value.source !== "answers"))
+          continue
+        const outcome = await F.fillEntry(entry, value.value, { replace: true })
+        if (outcome !== "filled") continue
+        state.sources[value.key] = value.source
+        mark(entry, value.source)
+        changed += 1
+      }
+      return { ok: true, changed }
+    } finally {
+      state.busy = false
+      refreshPanel()
+      tellPanel()
+    }
+  }
+
+  function showField(key) {
+    const root = currentRoot(state.forced)
+    const entry = root ? F.collectFields(root).entries.get(key) : null
+    if (!entry) return { ok: false, error: "no-field" }
+    const target = markTarget(entry)
+    if (target?.scrollIntoView) target.scrollIntoView({ block: "center", behavior: "smooth" })
+    const el = entry.kind === "group" ? entry.inputs[0] : entry.el
+    if (el?.focus) el.focus({ preventScroll: true })
+    return { ok: true }
+  }
+
+  /** The field the person clicked into, so the side panel can take an instruction for it. */
+  function onFocus(event) {
+    if (event.isTrusted === false || !state.config.connected) return
+    const root = state.root && state.root.isConnected ? state.root : null
+    const target = event.target
+    if (!root || !target || !root.contains(target)) return
+    const found = F.entryOf(F.collectFields(root), target)
+    const field = found?.entry.field
+    const key =
+      found && !F.neverTouch(field) && field.type !== "file" && field.label ? found.key : null
+    if (key === state.focusKey) return
+    state.focusKey = key
+    void send("fieldFocus", key ? { key, label: field.label } : {})
+  }
+
+  document.addEventListener("focusin", onFocus, true)
+
+  /**
+   * A tab that came from an offer on the apply list fills its form by itself, once per address.
+   * Sending the form stays the person's click.
+   */
+  async function autoFill() {
+    if (state.autoFor === location.href || !state.config.connected || state.busy) return
+    state.autoFor = location.href
+    const answer = await send("autoFill", {})
+    if (answer.ok && answer.data?.auto && !state.sent) await runFill()
   }
 
   async function applyValues(collection, data) {
@@ -369,6 +537,7 @@ export function startContent() {
       }
       const outcome = await F.fillEntry(entry, value.value)
       if (outcome === "filled") {
+        state.sources[value.key] = value.source
         const target = mark(entry, value.source)
         summary[value.source] += 1
         if (value.source === "ai") summary.drafts.push({ label: entry.field.label, target })
@@ -433,6 +602,7 @@ export function startContent() {
       const result = await F.fillEntry(entry, letter.text)
       if (result === "filled") {
         outcome.filled += 1
+        state.sources[entry.field.key] = "ai"
         outcome.drafts.push({ label: entry.field.label, target: mark(entry, "ai") })
       } else if (result === "exists") {
         outcome.kept += 1
@@ -632,9 +802,13 @@ export function startContent() {
     if (location.href !== state.href) {
       // Single-page navigation: a new posting, a new submission.
       state.href = location.href
+      state.told = false
       state.root = null
       state.job = null
       state.kinds = {}
+      state.sources = {}
+      state.filled = false
+      state.focusKey = null
       state.sent = Boolean(session("get", sentKey()))
       forgetSteps()
     }
@@ -645,6 +819,13 @@ export function startContent() {
     if (root && !session("get", dismissKey())) {
       ensurePanel()
       void showApplied()
+    }
+    if (root) {
+      if (!state.told) {
+        state.told = true
+        tellPanel()
+      }
+      void autoFill()
     }
   }
 
@@ -670,6 +851,36 @@ export function startContent() {
   }
 
   chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+    // The side panel's questions. A frame without the form stays silent, so the frame that has
+    // it is the one that answers.
+    if (message?.type === "nr:state") {
+      const fields = describe()
+      if (!fields.length) return false
+      sendResponse({ ok: true, fields, job: state.job, filled: Boolean(state.filled) })
+      return false
+    }
+    if (message?.type === "nr:show") {
+      const shown = showField(String(message.key || ""))
+      if (!shown.ok) return false
+      sendResponse(shown)
+      return false
+    }
+    if (message?.type === "nr:rework") {
+      const root = currentRoot(true)
+      const key = String(message.key || "")
+      if (!root || !F.collectFields(root).entries.has(key)) return false
+      rework(key, String(message.instruction || "")).then(sendResponse, (error) =>
+        sendResponse({ ok: false, error: String(error?.message || error) })
+      )
+      return true
+    }
+    if (message?.type === "nr:redraft") {
+      if (!currentRoot(true)) return false
+      redraft().then(sendResponse, (error) =>
+        sendResponse({ ok: false, error: String(error?.message || error) })
+      )
+      return true
+    }
     if (message?.type !== "nr:fill" && message?.type !== "nr:save") return false
     state.forced = true
     const root = currentRoot(true)

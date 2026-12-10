@@ -857,6 +857,178 @@ describe("lib/content.js", () => {
     expect(attempts).toBe(2)
   })
 
+  describe("for the side panel", () => {
+    type Listener = (
+      message: Message,
+      sender: unknown,
+      respond: (value: unknown) => void
+    ) => unknown
+    const FILL = {
+      ok: true,
+      data: {
+        values: [
+          { key: "first_name", value: "Rafał", kind: "firstName", source: "profile" },
+          { key: "q1", value: "Szkic.", kind: "openQuestion", source: "ai" },
+        ],
+        job: { company: "Acme", title: "Staff Engineer" },
+        applied: null,
+      },
+    }
+    const el = (id: string) => document.getElementById(id) as HTMLInputElement
+
+    /** Sends a message the way chrome.tabs.sendMessage does; undefined when no listener answers. */
+    function tell(listeners: unknown[], message: Message) {
+      return new Promise<any>((resolve) => {
+        let waits = false
+        for (const listener of listeners as Listener[]) {
+          if (listener(message, {}, resolve) === true) waits = true
+        }
+        if (!waits) setTimeout(() => resolve(undefined), 0)
+      })
+    }
+
+    function start(extra: (message: Message) => unknown = () => undefined) {
+      const seen: Message[] = []
+      const listeners = stubChrome((message) => {
+        seen.push(message)
+        const own = extra(message)
+        if (own !== undefined) return own
+        if (message.type === "config") return connected()
+        if (message.type === "takeToast") return { ok: true, data: null }
+        if (message.type === "autoFill") return { ok: true, data: { auto: false } }
+        if (message.type === "fill") return FILL
+        return { ok: true }
+      })
+      return { seen, listeners }
+    }
+
+    it("fills by itself in a tab that came from a listed offer, and never sends the form", async () => {
+      const { seen } = start((message) =>
+        message.type === "autoFill" ? { ok: true, data: { auto: true } } : undefined
+      )
+      const submitted = vi.fn()
+      document.getElementById("application_form")!.addEventListener("submit", submitted)
+      await loadContent()
+      expect(el("q1").value).toBe("Szkic.")
+      expect(seen.filter((message) => message.type === "fill")).toHaveLength(1)
+      expect(submitted).not.toHaveBeenCalled()
+      const told = seen.filter((message) => message.type === "tabState").at(-1)!
+      expect(told).toMatchObject({ stage: "filled", drafts: 1, company: "Acme" })
+    })
+
+    it("does not fill by itself in any other tab", async () => {
+      const { seen } = start()
+      await loadContent()
+      expect(el("q1").value).toBe("")
+      expect(seen.some((message) => message.type === "fill")).toBe(false)
+      expect(seen.find((message) => message.type === "tabState")).toMatchObject({ stage: "form" })
+    })
+
+    it("describes the form without the fields it never touches", async () => {
+      const { listeners } = start()
+      await loadContent()
+      panelButton("Wypełnij z newrole.it").click()
+      await flush()
+      const view = await tell(listeners, { type: "nr:state" })
+      expect(view.filled).toBe(true)
+      expect(view.job).toEqual({ company: "Acme", title: "Staff Engineer" })
+      expect(view.fields.map((field: { label: string }) => field.label)).toEqual([
+        "First Name",
+        "Email",
+        "Why do you want to join?",
+      ])
+      expect(view.fields[2]).toMatchObject({ key: "q1", value: "Szkic.", source: "ai" })
+    })
+
+    it("writes one field again by the person's instruction, over what it held", async () => {
+      const { seen, listeners } = start((message) =>
+        message.type === "answer"
+          ? { ok: true, data: { code: "ok", value: "Krócej.", kind: "openQuestion" } }
+          : undefined
+      )
+      await loadContent()
+      setValue("q1", "Moja długa odpowiedź.")
+      setValue("first_name", "Rafał")
+      const result = await tell(listeners, { type: "nr:rework", key: "q1", instruction: "Krócej" })
+      expect(result).toMatchObject({ ok: true, value: "Krócej.", before: "Moja długa odpowiedź." })
+      expect(el("q1").value).toBe("Krócej.")
+      expect(el("first_name").value).toBe("Rafał")
+      const asked = seen.find((message) => message.type === "answer")!
+      expect(asked).toMatchObject({ instruction: "Krócej", current: "Moja długa odpowiedź." })
+      expect((asked.field as { label: string }).label).toBe("Why do you want to join?")
+    })
+
+    it("refuses to rewrite a field it never touches, without asking the app", async () => {
+      const { seen, listeners } = start()
+      await loadContent()
+      const result = await tell(listeners, { type: "nr:rework", key: "gender", instruction: "x" })
+      expect(result).toMatchObject({ ok: false, error: "no-field" })
+      expect(seen.some((message) => message.type === "answer")).toBe(false)
+    })
+
+    it("says so when the model wrote nothing, and leaves the field as it was", async () => {
+      const { listeners } = start((message) =>
+        message.type === "answer" ? { ok: true, data: { code: "empty" } } : undefined
+      )
+      await loadContent()
+      setValue("q1", "Zostaje.")
+      const result = await tell(listeners, { type: "nr:rework", key: "q1", instruction: "x" })
+      expect(result).toMatchObject({ ok: false, error: "empty" })
+      expect(el("q1").value).toBe("Zostaje.")
+    })
+
+    it("writes the drafts again after a new instruction, and nothing the person typed", async () => {
+      let fills = 0
+      const { seen, listeners } = start((message) => {
+        if (message.type !== "fill") return undefined
+        fills += 1
+        if (fills === 1) return FILL
+        return {
+          ok: true,
+          data: {
+            values: [
+              { key: "q1", value: "Nowy szkic.", kind: "openQuestion", source: "ai" },
+              { key: "first_name", value: "Ktoś", kind: "firstName", source: "profile" },
+            ],
+            job: null,
+            applied: null,
+          },
+        }
+      })
+      await loadContent()
+      panelButton("Wypełnij z newrole.it").click()
+      await flush()
+      const result = await tell(listeners, { type: "nr:redraft" })
+      expect(result).toEqual({ ok: true, changed: 1 })
+      expect(el("q1").value).toBe("Nowy szkic.")
+      expect(el("first_name").value).toBe("Rafał")
+      const second = seen.filter((message) => message.type === "fill")[1]
+      expect((second.fields as { key: string }[]).map((field) => field.key)).toEqual(["q1"])
+    })
+
+    it("tells which field the person clicked into, but not one it never touches", async () => {
+      const { seen } = start()
+      await loadContent()
+      const focusIn = (id: string) => el(id).focus()
+      focusIn("q1")
+      focusIn("gender")
+      await flush()
+      const focus = seen.filter((message) => message.type === "fieldFocus")
+      expect(focus[0]).toMatchObject({ key: "q1", label: "Why do you want to join?" })
+      expect(focus[1]).not.toHaveProperty("key")
+    })
+
+    it("stays silent about the form in a frame that has none", async () => {
+      document.body.innerHTML = "<p>Nothing here</p>"
+      const { listeners } = start()
+      await loadContent()
+      expect(await tell(listeners, { type: "nr:state" })).toBeUndefined()
+      expect(
+        await tell(listeners, { type: "nr:rework", key: "q1", instruction: "x" })
+      ).toBeUndefined()
+    })
+  })
+
   it("offers to connect when there is no token", async () => {
     const seen: string[] = []
     stubChrome((message) => {
@@ -1186,7 +1358,9 @@ describe("lib/background.js", () => {
         session: {
           get: async (key: string) => (key in session ? { [key]: session[key] } : {}),
           set: async (update: Record<string, unknown>) => void Object.assign(session, update),
-          remove: async (key: string) => void delete session[key],
+          remove: async (keys: string | string[]) => {
+            for (const key of [keys].flat()) delete session[key]
+          },
         },
       },
       tabs: {
@@ -1667,6 +1841,138 @@ describe("lib/background.js", () => {
       api()
       const { call } = await loadBackground()
       expect(await call({ type: "applyFrom", jobId: "j1" })).toMatchObject({ ok: false })
+    })
+  })
+
+  describe("for the side panel", () => {
+    const tab = (id: number) => ({ id: ID, tab: { id }, url: "https://x.co/a" })
+    const body = (path: string) => {
+      const sent = fetchMock.mock.calls.find((c) => String(c[0]).endsWith(path))!
+      return JSON.parse(sent[1].body)
+    }
+    function api() {
+      fetchMock.mockImplementation(async (url: string) => {
+        if (url.endsWith("/api/ext/apply-list"))
+          return new Response(JSON.stringify({ rows: [{ jobId: "j1" }] }))
+        return new Response(JSON.stringify({ values: [] }))
+      })
+    }
+    const NOTES = {
+      all: "B2B only.",
+      byKey: {
+        "job:j1": { text: "Start in March.", at: 1 },
+        "url:https://x.co/a": { text: "Remote.", at: 2 },
+      },
+    }
+
+    it("sends the person's instructions with a fill: for every application and for this one", async () => {
+      api()
+      const { call } = await loadBackground({ ...STORED, notes: NOTES })
+      await call({ type: "fill", page: { url: "https://x.co/a?step=2" }, fields: [] }, tab(1))
+      expect(body("/api/ext/fill").guidance).toBe("B2B only.\n\nRemote.")
+      fetchMock.mockClear()
+      await call({ type: "applyFrom", jobId: "j1" }, tab(1))
+      await call({ type: "fill", page: { url: "https://x.co/a" }, fields: [] }, tab(1))
+      expect(body("/api/ext/fill").guidance).toBe("B2B only.\n\nStart in March.")
+    })
+
+    it("sends no guidance when the person wrote none", async () => {
+      api()
+      const { call } = await loadBackground()
+      await call({ type: "fill", page: { url: "https://x.co/a" }, fields: [] }, tab(1))
+      expect(body("/api/ext/fill")).not.toHaveProperty("guidance")
+    })
+
+    it("asks the app to write one field again, with the instruction and the guidance", async () => {
+      api()
+      const { call } = await loadBackground({ ...STORED, notes: NOTES })
+      await call(
+        {
+          type: "answer",
+          page: { url: "https://x.co/a" },
+          field: { key: "q1", label: "Why?" },
+          instruction: "Shorter.",
+          current: "Long.",
+        },
+        tab(1)
+      )
+      expect(body("/api/ext/answer")).toEqual({
+        page: { url: "https://x.co/a" },
+        field: { key: "q1", label: "Why?" },
+        instruction: "Shorter.",
+        current: "Long.",
+        guidance: "B2B only.\n\nRemote.",
+      })
+    })
+
+    it("lets a form fill by itself only in a tab of a listed offer, and only when switched on", async () => {
+      api()
+      const { call, stored } = await loadBackground()
+      expect((await call({ type: "autoFill" }, tab(1))).data).toEqual({ auto: false })
+      await call({ type: "applyFrom", jobId: "j1" }, tab(1))
+      expect((await call({ type: "autoFill" }, tab(1))).data).toEqual({ auto: true })
+      stored.autoFill = false
+      expect((await call({ type: "autoFill" }, tab(1))).data).toEqual({ auto: false })
+    })
+
+    it("keeps where a tab's application stands, and forgets it with the tab", async () => {
+      api()
+      const { call, session, chrome } = await loadBackground()
+      await call({ type: "applyFrom", jobId: "j1" }, tab(1))
+      await call(
+        {
+          type: "tabState",
+          stage: "filled",
+          drafts: 2,
+          company: "Acme",
+          title: "EM",
+          url: "https://x.co/a",
+        },
+        tab(1)
+      )
+      expect(session["tab:1"]).toMatchObject({
+        stage: "filled",
+        drafts: 2,
+        company: "Acme",
+        jobId: "j1",
+        noteKey: "job:j1",
+      })
+      await call({ type: "fieldFocus", key: "q1", label: "Why?" }, tab(1))
+      expect(session["focus:1"]).toMatchObject({ key: "q1", label: "Why?" })
+      fetchMock.mockImplementation(
+        async () =>
+          new Response(JSON.stringify({ application: { id: "a1", company: "Acme", title: "EM" } }))
+      )
+      await call({ type: "submitted", page: {}, fields: [] }, tab(1))
+      expect(session["tab:1"]).toMatchObject({ stage: "sent", drafts: 0 })
+      chrome.tabs.onRemoved.addListener.mock.calls[0][0](1)
+      await flush()
+      expect(session["tab:1"]).toBeUndefined()
+      expect(session["focus:1"]).toBeUndefined()
+    })
+
+    it("opens a listed offer in a new tab that knows its offer, for its own pages only", async () => {
+      api()
+      const { call, chrome, session } = await loadBackground()
+      chrome.tabs.create.mockResolvedValue({ id: 9 } as never)
+      const open = { type: "applyOpen", jobId: "j1", url: "https://justjoin.it/job-offer/x" }
+      expect(await call(open, tab(1))).toMatchObject({ ok: false, error: "forbidden" })
+      expect(await call({ ...open, url: "javascript:alert(1)" })).toMatchObject({ ok: false })
+      expect(await call(open)).toMatchObject({ ok: true, data: { tabId: 9 } })
+      expect(chrome.tabs.create).toHaveBeenCalledWith({ url: open.url })
+      expect(session["hint:9"]).toMatchObject({ jobId: "j1" })
+    })
+
+    it("opens the side panel next to the tab whose page asked", async () => {
+      const { call, chrome } = await loadBackground()
+      expect(await call({ type: "openPanel" }, tab(4))).toMatchObject({
+        ok: false,
+        error: "no-panel",
+      })
+      const open = vi.fn(async () => undefined)
+      ;(chrome as unknown as { sidePanel: unknown }).sidePanel = { open }
+      expect(await call({ type: "openPanel" }, tab(4))).toMatchObject({ ok: true })
+      expect(open).toHaveBeenCalledWith({ tabId: 4 })
     })
   })
 

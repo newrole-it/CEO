@@ -203,6 +203,8 @@ export async function fillForm(input: {
   fields: FormField[]
   /** The offer the person came from (the extension's apply-list link), when it knows one */
   jobHint?: string | null
+  /** The person's own instructions for this application's answers (the extension's side panel) */
+  guidance?: string | null
 }): Promise<FillResult> {
   const { userId, fields } = input
   const page = { ...input.page, url: normalizePostingUrl(input.page.url) }
@@ -244,6 +246,7 @@ export async function fillForm(input: {
             jobText: page.text || null,
             url: page.url,
           },
+          guidance: input.guidance ?? undefined,
           // No language: each draft follows the language of its question.
         }).catch((error) => {
           console.error("fill: drafts failed", error instanceof Error ? error.message : error)
@@ -289,4 +292,57 @@ export async function fillForm(input: {
     letter,
     cv,
   }
+}
+
+export type RedraftResult =
+  /** refused: a field the extension never fills. empty: the model wrote nothing usable. */
+  { code: "ok"; value: string; kind: FieldKind } | { code: "refused" | "empty"; kind: FieldKind }
+
+/**
+ * One field written again the way the person asked in the side panel: "shorter", "say I start in
+ * March". Any field the extension may fill can be asked about, not only the question kinds; a file
+ * field and the never-fill kinds are refused. Nothing is reused verbatim from the answer bank.
+ */
+export async function redraftField(input: {
+  userId: number
+  page: PageInfo
+  field: FormField
+  instruction: string
+  /** The field's value now */
+  current?: string | null
+  guidance?: string | null
+}): Promise<RedraftResult> {
+  const { userId, field } = input
+  const page = { ...input.page, url: normalizePostingUrl(input.page.url) }
+  const kind = classifyField(field)
+  const type = (field.type || "text").toLowerCase()
+  if (isNeverFill(kind) || type === "file" || !field.label.trim()) return { code: "refused", kind }
+  const indexed = await extractJobFromIndex(page.url).catch(() => null)
+  const rules = extractJobByRules(page)
+  const options = realOptions(field.options)
+  const maxChars = field.maxLength && field.maxLength > 0 ? field.maxLength : undefined
+  const drafts = await draftAnswers({
+    userId,
+    questions: [
+      {
+        key: field.key,
+        question: field.label.trim().slice(0, 500),
+        maxChars,
+        options: options.length ? options.slice(0, 60) : undefined,
+        instruction: input.instruction,
+        current: input.current ?? undefined,
+      },
+    ],
+    context: {
+      company: indexed?.company ?? rules.company,
+      jobTitle: indexed?.title ?? rules.title,
+      jobText: page.text || null,
+      url: page.url,
+    },
+    guidance: input.guidance ?? undefined,
+  })
+  const text = drafts[field.key]?.text?.trim() ?? ""
+  if (!text) return { code: "empty", kind }
+  const value = options.length ? (pickOption(text, options) ?? text) : text
+  return { code: "ok", value: maxChars ? value.slice(0, maxChars) : value, kind }
 }

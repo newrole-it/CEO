@@ -164,6 +164,19 @@ describe("cvPdfFileName", () => {
     expect(cvPdfFileName("")).toBe("CV.pdf")
     expect(cvPdfFileName(null)).toBe("CV.pdf")
   })
+
+  it("adds the company a document was written for", () => {
+    expect(cvPdfFileName("Rafał Testowy", "CV", "Żabka Polska sp. z o.o.")).toBe(
+      "Rafal_Testowy_CV_Zabka_Polska_sp_z_o_o.pdf"
+    )
+    expect(cvPdfFileName("Rafał Testowy", "Cover_Letter", "Acme")).toBe(
+      "Rafal_Testowy_Cover_Letter_Acme.pdf"
+    )
+    expect(cvPdfFileName("Rafał Testowy", "CV", "  ")).toBe("Rafal_Testowy_CV.pdf")
+    expect(cvPdfFileName("Rafał Testowy", "CV", null)).toBe("Rafal_Testowy_CV.pdf")
+    expect(cvPdfFileName("", "CV", "Acme")).toBe("CV_Acme.pdf")
+    expect(cvPdfFileName("A", "CV", "x".repeat(60))).toBe(`A_CV_${"x".repeat(40)}.pdf`)
+  })
 })
 
 describe("joining lines", () => {

@@ -390,7 +390,7 @@ export async function deleteAnswer(userId: number, id: string): Promise<void> {
  */
 export async function draftAnswers(input: {
   userId: number
-  questions: { key: string; question: string; maxChars?: number; options?: string[] }[]
+  questions: DraftQuestion[]
   context?: {
     company?: string | null
     jobTitle?: string | null
@@ -398,6 +398,12 @@ export async function draftAnswers(input: {
     url?: string | null
   }
   language?: "pl" | "en"
+  /**
+   * The person's own instructions for this application. With them, or with an instruction on a
+   * question, nothing is reused verbatim: a stored answer was written without them, so the model
+   * drafts and sees the stored answers as past answers.
+   */
+  guidance?: string
 }): Promise<Record<string, DraftResult>> {
   const results: Record<string, DraftResult> = {}
   const questions = input.questions
@@ -407,6 +413,7 @@ export async function draftAnswers(input: {
 
   const rows = await pool(input.userId)
   const features = featureCache()
+  const guidance = input.guidance?.trim() || undefined
   const pending: (PendingQuestion & { key: string })[] = []
   for (const item of questions) {
     const question = cleanText(item.question, MAX_QUESTION_LENGTH)
@@ -417,12 +424,16 @@ export async function draftAnswers(input: {
       .filter(Boolean)
       .slice(0, 60)
     const ranked = rankAnswers(question, rows, features, 0)
-    const reuse = pickReuse(ranked, {
-      language,
-      maxChars,
-      options,
-      company: input.context?.company,
-    })
+    const instruction = item.instruction?.trim() || undefined
+    const steered = Boolean(guidance || instruction)
+    const reuse = steered
+      ? null
+      : pickReuse(ranked, {
+          language,
+          maxChars,
+          options,
+          company: input.context?.company,
+        })
     if (reuse) {
       results[item.key] = { text: reuse.text, basedOn: [reuse.row.id], reader: "reuse" }
       continue
@@ -434,6 +445,8 @@ export async function draftAnswers(input: {
       language,
       maxChars,
       options: options?.length ? options : undefined,
+      instruction,
+      current: instruction ? item.current?.trim() || undefined : undefined,
       similar: ranked
         .filter((entry) => entry.score >= MIN_SIMILAR_SCORE)
         .slice(0, MAX_SIMILAR_PER_QUESTION),
@@ -452,7 +465,7 @@ export async function draftAnswers(input: {
     .completeJson({
       purpose: pending.some((item) => item.options?.length) ? "form-fill" : "answer-draft",
       system: draftSystem(pending.map((item) => item.language)),
-      user: draftUserPrompt({ candidate, context: input.context, questions: pending }),
+      user: draftUserPrompt({ candidate, context: input.context, questions: pending, guidance }),
       schema: DraftOutputSchema,
       maxTokens: draftMaxTokens(pending),
       userId: input.userId,

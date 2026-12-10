@@ -10,8 +10,10 @@ export default defineConfig({
     name: "__MSG_extName__",
     description: "__MSG_extDescription__",
     default_locale: "en",
-    minimum_chrome_version: "110",
-    permissions: ["storage", "activeTab", "scripting"],
+    // chrome.sidePanel.open() is "Chrome 116+" (read 2026-12-10):
+    // https://developer.chrome.com/docs/extensions/reference/api/sidePanel
+    minimum_chrome_version: "116",
+    permissions: ["storage", "activeTab", "scripting", "sidePanel"],
     host_permissions: [...APP_HOSTS, ...ATS_MATCHES, ...JOB_BOARD_MATCHES, ...LINKEDIN_MATCHES],
     optional_host_permissions: ["https://*/*"],
     icons: ICONS,

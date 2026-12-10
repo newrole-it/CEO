@@ -1,0 +1,99 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>newrole.it</title>
+    <link rel="stylesheet" href="../popup/style.css" />
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body class="side">
+    <header class="head">
+      <img src="/icon32.png" width="20" height="20" alt="" />
+      <strong>newrole.it</strong>
+    </header>
+
+    <p id="state" class="muted" role="status" data-i18n="popup.checking"></p>
+    <button id="connect" class="btn hidden" type="button" data-i18n="popup.connect"></button>
+
+    <main id="main" class="stack hidden">
+      <section class="card" aria-labelledby="tabTitle">
+        <h2 id="tabTitle" data-i18n="side.tab.title"></h2>
+        <p id="tabName" class="applied hidden"></p>
+        <p id="tabNote" class="muted"></p>
+        <button id="fill" class="btn" type="button" data-i18n="side.fill"></button>
+        <div id="fields" class="stack hidden">
+          <strong id="draftsTitle" class="hidden"></strong>
+          <ul id="drafts" class="field-list"></ul>
+          <strong id="emptyTitle" class="hidden"></strong>
+          <ul id="empty" class="field-list"></ul>
+          <details id="restBox" class="hidden">
+            <summary id="restTitle"></summary>
+            <ul id="rest" class="field-list"></ul>
+          </details>
+        </div>
+      </section>
+
+      <section class="card" aria-labelledby="chatTitle">
+        <h2 id="chatTitle" data-i18n="side.chat.title"></h2>
+        <p class="hint" data-i18n="side.chat.hint"></p>
+        <ol id="chat" class="chat" aria-live="polite"></ol>
+        <p id="picked" class="picked hidden">
+          <span id="pickedLabel"></span>
+          <button
+            id="unpick"
+            class="x"
+            type="button"
+            data-i18n-attr="aria-label:side.unpick,title:side.unpick"
+          >
+            ×
+          </button>
+        </p>
+        <form id="chatForm" class="stack">
+          <textarea
+            id="chatInput"
+            rows="3"
+            maxlength="2000"
+            data-i18n-attr="placeholder:side.chat.placeholder.all,aria-label:side.chat.title"
+          ></textarea>
+          <label id="alwaysBox" class="toggle">
+            <input id="always" type="checkbox" />
+            <span data-i18n="side.chat.always"></span>
+          </label>
+          <button id="chatSend" class="btn" type="submit" data-i18n="side.chat.send"></button>
+        </form>
+        <details>
+          <summary data-i18n="side.notes.title"></summary>
+          <div class="stack notes">
+            <label class="field">
+              <span data-i18n="side.notes.own"></span>
+              <textarea id="notesOwn" rows="4" maxlength="4000"></textarea>
+            </label>
+            <label class="field">
+              <span data-i18n="side.notes.all"></span>
+              <textarea id="notesAll" rows="4" maxlength="4000"></textarea>
+            </label>
+            <p id="notesSaved" class="ok hidden" role="status" data-i18n="side.notes.saved"></p>
+          </div>
+        </details>
+      </section>
+
+      <section class="card" aria-labelledby="listTitle">
+        <h2 id="listTitle" data-i18n="side.list.title"></h2>
+        <p id="listEmpty" class="muted hidden" data-i18n="side.list.empty"></p>
+        <ul id="rows" class="apply-rows"></ul>
+        <strong id="othersTitle" class="hidden" data-i18n="side.list.others"></strong>
+        <ul id="others" class="apply-rows"></ul>
+      </section>
+
+      <label class="toggle">
+        <input id="autoFill" type="checkbox" aria-describedby="autoFillHint" />
+        <span>
+          <span data-i18n="side.autoFill"></span>
+          <small id="autoFillHint" class="hint" data-i18n="side.autoFill.hint"></small>
+        </span>
+      </label>
+    </main>
+
+    <script type="module" src="./main.js"></script>
+  </body>
+</html>

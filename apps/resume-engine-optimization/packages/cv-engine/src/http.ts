@@ -5,15 +5,19 @@ import type { CvContent } from "@newrole/cv-core/schema"
 
 /** How an app hands a CV to the browser: the PDF's name and the responses for the PDF and print view. */
 
-/** "Jan_Kowalski_CV.pdf", or the letter's "Jan_Kowalski_List_motywacyjny.pdf". */
+/**
+ * "Jan_Kowalski_CV.pdf", or the letter's "Jan_Kowalski_List_motywacyjny.pdf". A document written
+ * for an offer carries that offer's company: "Jan_Kowalski_CV_Acme.pdf".
+ */
 export function documentPdfName(
   content: CvContent,
   docType: "CV" | "LETTER",
-  language: CvLocale
+  language: CvLocale,
+  company?: string | null
 ): string {
   return docType === "LETTER"
-    ? cvPdfFileName(content.header.name, letterFileSuffix(language))
-    : cvPdfFileName(content.header.name)
+    ? cvPdfFileName(content.header.name, letterFileSuffix(language), company)
+    : cvPdfFileName(content.header.name, "CV", company)
 }
 
 /** The PDF as a download, or shown in the browser with `inline`. */

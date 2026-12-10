@@ -5,6 +5,7 @@
 import { isGmail, parseMailDate, readOpenMail } from "./gmail.js"
 import { localeOf, translator } from "./copy.js"
 import { linkedInJobId, statusLine } from "./offer.js"
+import { guidanceFor, noteKey } from "./notes.js"
 
 const DEFAULT_APP = "http://127.0.0.1:43123"
 const LOCAL_APPS = [DEFAULT_APP, "http://localhost:43123"]
@@ -38,6 +39,7 @@ async function settings() {
     "offerCheck",
     "linkedinAuto",
     "linkedinSlug",
+    "autoFill",
   ])
   return {
     token: stored.token || null,
@@ -51,6 +53,8 @@ async function settings() {
     linkedinAuto: stored.linkedinAuto !== false,
     /** The profile slug of the last audited profile: how the page is known to be theirs */
     linkedinSlug: stored.linkedinSlug || null,
+    /** Fill the form by itself when the tab came from an offer on the apply list */
+    autoFill: stored.autoFill !== false,
   }
 }
 
@@ -358,6 +362,61 @@ async function rememberApplyFrom(tabId, jobId) {
   return writeHint(tabId, listed ? { jobId, at: Date.now() } : null)
 }
 
+// ---------------------------------------------------------------------- the side panel
+
+/** What the side panel shows about a tab; dropped when the tab closes. */
+const tabKey = (tabId) => `tab:${tabId}`
+const focusKey = (tabId) => `focus:${tabId}`
+const TAB_STAGES = ["form", "filled", "sent"]
+
+function short(value, max) {
+  return typeof value === "string" ? value.slice(0, max) : ""
+}
+
+/**
+ * Where a tab's application stands, for the side panel's list: kept in chrome.storage.session,
+ * which the panel reads and watches. The content script cannot write there itself.
+ */
+async function writeTabState(tabId, update) {
+  if (tabId == null || !chrome.storage.session) return
+  const hint = await readHint(tabId)
+  const key = tabKey(tabId)
+  const stored = await chrome.storage.session.get(key).catch(() => ({}))
+  const next = {
+    ...(stored[key] || {}),
+    ...update,
+    jobId: hint ? hint.jobId : null,
+    at: Date.now(),
+  }
+  await chrome.storage.session.set({ [key]: next }).catch(() => undefined)
+}
+
+async function forgetTab(tabId) {
+  if (tabId == null || !chrome.storage.session) return
+  await chrome.storage.session.remove([tabKey(tabId), focusKey(tabId)]).catch(() => undefined)
+}
+
+/** The person's instructions for the application a tab shows (lib/notes.js). */
+async function guidanceOf(tabId, url) {
+  const [hint, stored] = await Promise.all([readHint(tabId), chrome.storage.local.get("notes")])
+  return guidanceFor(stored.notes, noteKey(hint ? hint.jobId : null, url))
+}
+
+/**
+ * Opens the side panel next to a tab. Chrome allows it only in answer to the person's click
+ * ("This may only be called in response to a user action", read 2026-12-10):
+ * https://developer.chrome.com/docs/extensions/reference/api/sidePanel
+ */
+async function openPanel(tabId) {
+  if (tabId == null || !chrome.sidePanel?.open) return { ok: false, error: "no-panel" }
+  try {
+    await chrome.sidePanel.open({ tabId })
+    return { ok: true }
+  } catch (_error) {
+    return { ok: false, error: "no-panel" }
+  }
+}
+
 // ---------------------------------------------------------------------- messages
 
 /**
@@ -390,8 +449,16 @@ async function handle(message, sender) {
   const tabId = sender.tab?.id
   switch (message?.type) {
     case "config": {
-      const { token, apiBase, autoTrack, offerCheck, customBase, linkedinAuto, linkedinSlug } =
-        await settings()
+      const {
+        token,
+        apiBase,
+        autoTrack,
+        offerCheck,
+        customBase,
+        linkedinAuto,
+        linkedinSlug,
+        autoFill,
+      } = await settings()
       return {
         ok: true,
         data: {
@@ -402,6 +469,7 @@ async function handle(message, sender) {
           customBase,
           linkedinAuto,
           linkedinSlug,
+          autoFill,
         },
       }
     }
@@ -434,14 +502,67 @@ async function handle(message, sender) {
       return api("/api/ext/me")
     case "fill": {
       const hint = await readHint(tabId)
+      const guidance = await guidanceOf(tabId, message.page?.url)
       return api("/api/ext/fill", {
         method: "POST",
         body: JSON.stringify({
           page: message.page,
           fields: message.fields,
           ...(hint ? { jobHint: hint.jobId } : {}),
+          ...(guidance ? { guidance } : {}),
         }),
       })
+    }
+    case "answer": {
+      // One field written again the way the person asked in the side panel.
+      const guidance = await guidanceOf(tabId, message.page?.url)
+      return api("/api/ext/answer", {
+        method: "POST",
+        body: JSON.stringify({
+          page: message.page,
+          field: message.field,
+          instruction: message.instruction,
+          current: message.current,
+          ...(guidance ? { guidance } : {}),
+        }),
+      })
+    }
+    case "autoFill": {
+      // A form fills by itself only in a tab that came from an offer the person put on the list.
+      const [{ autoFill, token }, hint] = await Promise.all([settings(), readHint(tabId)])
+      return { ok: true, data: { auto: Boolean(token && autoFill && hint) } }
+    }
+    case "tabState": {
+      if (tabId == null) return { ok: false, error: "forbidden" }
+      const hint = await readHint(tabId)
+      await writeTabState(tabId, {
+        stage: TAB_STAGES.includes(message.stage) ? message.stage : "form",
+        drafts: Number(message.drafts) || 0,
+        empty: Number(message.empty) || 0,
+        company: short(message.company, 160),
+        title: short(message.title, 200),
+        noteKey: noteKey(hint ? hint.jobId : null, message.url),
+      })
+      return { ok: true }
+    }
+    case "fieldFocus": {
+      if (tabId == null || !chrome.storage.session) return { ok: false, error: "forbidden" }
+      const focus = message.key
+        ? { key: short(message.key, 300), label: short(message.label, 500), at: Date.now() }
+        : null
+      if (focus) await chrome.storage.session.set({ [focusKey(tabId)]: focus })
+      else await chrome.storage.session.remove(focusKey(tabId))
+      return { ok: true }
+    }
+    case "openPanel":
+      return openPanel(tabId)
+    case "applyOpen": {
+      // "Apply" on a row of the side panel's list: the offer in a new tab that knows its offer.
+      if (!fromExtensionPage(sender)) return { ok: false, error: "forbidden" }
+      if (!isWebUrl(message.url)) return { ok: false, error: "restricted" }
+      const tab = await chrome.tabs.create({ url: message.url })
+      await rememberApplyFrom(tab.id, message.jobId)
+      return { ok: true, data: { tabId: tab.id } }
     }
     case "applyFrom":
       // The offer page says which listed offer this tab shows; null says it shows none.
@@ -456,6 +577,13 @@ async function handle(message, sender) {
       if (result.ok && tabId != null) {
         await setBadge(tabId, true)
         await rememberToast(tabId, result.data.application)
+        await writeTabState(tabId, {
+          stage: "sent",
+          drafts: 0,
+          empty: 0,
+          company: short(result.data.application?.company, 160),
+          title: short(result.data.application?.title, 200),
+        })
       }
       return result
     }
@@ -615,7 +743,10 @@ export function startBackground() {
     if (tab.openerTabId == null) return
     void readHint(tab.openerTabId).then((hint) => (hint ? writeHint(tab.id, hint) : undefined))
   })
-  chrome.tabs.onRemoved.addListener((tabId) => void writeHint(tabId, null))
+  chrome.tabs.onRemoved.addListener((tabId) => {
+    void writeHint(tabId, null)
+    void forgetTab(tabId)
+  })
 
   chrome.runtime.onInstalled.addListener(({ reason }) => {
     void syncScripts()

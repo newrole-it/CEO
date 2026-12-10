@@ -22,7 +22,7 @@ import { cvOfListedOffer, cvOfOwnOffer } from "src/server/apply-list/service"
 import { defaultCv, tailoredCv } from "src/server/cv/service"
 import { createLlmClient } from "src/server/llm/client"
 import { getApplicant } from "src/server/profile/applicant"
-import { fillForm, planFill } from "./fill"
+import { fillForm, planFill, redraftField } from "./fill"
 import { startFormLetter } from "./letter"
 
 const mocked = (fn: unknown) => fn as ReturnType<typeof vi.fn>
@@ -370,5 +370,91 @@ describe("fillForm: the CV of the offer", () => {
     })
     expect(result.values[0]).toMatchObject({ documentId: "cvOffer" })
     expect(result.cv?.offer).toEqual({ company: "Acme", title: "Staff Engineer" })
+  })
+})
+
+describe("the person's instructions", () => {
+  it("fillForm hands the guidance to the drafts", async () => {
+    mocked(draftAnswers).mockResolvedValue({
+      why: { text: "Because robots.", basedOn: [], reader: "llm" },
+    })
+    await fillForm({
+      userId: 1,
+      page,
+      fields: [f("why", "Why do you want to work here?", { type: "textarea" })],
+      guidance: "Stress robotics.",
+    })
+    expect(mocked(draftAnswers).mock.calls[0][0].guidance).toBe("Stress robotics.")
+  })
+
+  it("redraftField writes one field again by the instruction", async () => {
+    mocked(draftAnswers).mockResolvedValue({
+      why: { text: "Short answer.", basedOn: [], reader: "llm" },
+    })
+    const result = await redraftField({
+      userId: 1,
+      page,
+      field: f("why", "Why do you want to work here?", { type: "textarea", maxLength: 8 }),
+      instruction: "Shorter.",
+      current: "A long answer.",
+      guidance: "Stress robotics.",
+    })
+    expect(result).toEqual({ code: "ok", value: "Short an", kind: "openQuestion" })
+    const call = mocked(draftAnswers).mock.calls[0][0]
+    expect(call.guidance).toBe("Stress robotics.")
+    expect(call.questions).toEqual([
+      {
+        key: "why",
+        question: "Why do you want to work here?",
+        maxChars: 8,
+        options: undefined,
+        instruction: "Shorter.",
+        current: "A long answer.",
+      },
+    ])
+  })
+
+  it("redraftField returns one of the options verbatim", async () => {
+    mocked(draftAnswers).mockResolvedValue({
+      remote: { text: "yes", basedOn: [], reader: "llm" },
+    })
+    const result = await redraftField({
+      userId: 1,
+      page,
+      field: f("remote", "Are you open to remote work?", {
+        type: "select",
+        options: ["Select…", "Yes", "No"],
+      }),
+      instruction: "Say yes.",
+    })
+    expect(result).toMatchObject({ code: "ok", value: "Yes" })
+  })
+
+  it("redraftField refuses a file field and a never-fill field, without the model", async () => {
+    const file = await redraftField({
+      userId: 1,
+      page,
+      field: f("cv", "Resume", { type: "file" }),
+      instruction: "Attach.",
+    })
+    const secret = await redraftField({
+      userId: 1,
+      page,
+      field: f("pw", "Password", { type: "password" }),
+      instruction: "Fill.",
+    })
+    expect(file.code).toBe("refused")
+    expect(secret.code).toBe("refused")
+    expect(mocked(draftAnswers)).not.toHaveBeenCalled()
+  })
+
+  it("redraftField says so when the model wrote nothing", async () => {
+    const result = await redraftField({
+      userId: 1,
+      page,
+      field: f("why", "Why do you want to work here?", { type: "textarea" }),
+      instruction: "Shorter.",
+    })
+    expect(result.code).toBe("empty")
   })
 })

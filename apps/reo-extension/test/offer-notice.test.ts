@@ -664,6 +664,35 @@ describe('"Dopasuj CV" in the panel', () => {
     expect(button()?.textContent).toBe("Dopasuj CV")
   })
 
+  it("keeps the offer from what the page names when the app cannot read the address", async () => {
+    setPage("Java Developer - Acme", posting("Acme", "Java Developer"))
+    const seen: Message[] = []
+    const kept = {
+      offer: { jobId: "j1", company: "Acme", title: "Java Developer", path: "/offers/j1" },
+      cv: null,
+      run: { state: "running", steps: [], error: null },
+    }
+    const base = fitting([{ offer: null, cv: null, run: null }, kept], seen, {
+      ok: true,
+      data: { kind: "draft", path: "/offers?add=x", company: null, title: null },
+    })
+    await load((message) =>
+      message.type === "applyAdd"
+        ? (seen.push(message), { ok: true, data: { results: [{ code: "queued", jobId: "j1" }] } })
+        : base(message)
+    )
+    button()?.click()
+    await flush()
+    const added = seen.find((message) => message.type === "applyAdd")!
+    const [item] = added.items as { url: string; title: string; company: string; text?: string }[]
+    expect(item).toMatchObject({ url: location.href, title: "Java Developer", company: "Acme" })
+    // not a job board: the text of the open page goes with it, so the CV can be written
+    expect(item.text).toContain("Java Developer")
+    expect(shadow?.textContent).not.toContain("Nie umiem sam odczytać tej strony.")
+    const followed = seen.filter((message) => message.type === "offerFit").at(-1)!
+    expect(followed.jobId).toBe("j1")
+  })
+
   it("asks for the offer's text when the app has none for a LinkedIn offer", async () => {
     for (const [language, expected] of [
       ["pl-PL", COPY.pl["fit.needs-text"]],

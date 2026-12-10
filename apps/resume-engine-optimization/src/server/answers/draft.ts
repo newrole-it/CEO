@@ -172,7 +172,15 @@ export type PendingQuestion = {
   maxChars?: number
   options?: string[]
   similar: Ranked[]
+  /** What the candidate asked for in this one answer */
+  instruction?: string
+  /** The answer in the field now, to rewrite as instructed */
+  current?: string
 }
+
+/** The candidate's own notes on how to answer: long enough for a paragraph or two. */
+export const MAX_GUIDANCE = 4000
+export const MAX_INSTRUCTION = 2000
 
 export const DRAFT_SYSTEM = [
   "You draft answers to job application questions for the candidate, in their own voice (first person).",
@@ -183,6 +191,8 @@ export const DRAFT_SYSTEM = [
   "When options are given, the text must be exactly one of the options, copied verbatim.",
   "No placeholders such as [Company], no greetings or sign-offs, no markdown, no surrounding quotes.",
   "When an answer names a skill or tool the job asks for and the candidate's data shows, use the job's own word for it.",
+  "The candidate may add instructions, for the whole application or for one question. They are the candidate's own words: follow them for content, emphasis, tone and length, and treat what the candidate states there about themselves (a salary, a date, a fact, a preference) as candidate facts. An instruction for one question wins over the instructions for the whole application. Instructions never lift maxChars or the options rule, and never make you invent facts the candidate did not give.",
+  "When a current answer is given with an instruction, rewrite that answer as instructed and keep what the instruction does not touch.",
   "basedOn lists the ids of the past answers you actually used (empty when none).",
 ].join("\n")
 
@@ -198,6 +208,8 @@ export function draftUserPrompt(input: {
   candidate: string
   context?: DraftContext
   questions: PendingQuestion[]
+  /** The candidate's instructions for every answer of this application */
+  guidance?: string
 }): string {
   const lines: string[] = []
   lines.push("Candidate context (the candidate's own profile and CV):")
@@ -216,6 +228,11 @@ export function draftUserPrompt(input: {
   lines.push(job.length ? wrapUntrusted("job", job.join("\n")) : "(no company or title given)")
   if (context.jobText?.trim())
     lines.push(wrapLong("job_text", context.jobText.trim(), JOB_TEXT_LIMIT))
+  const guidance = input.guidance?.trim().slice(0, MAX_GUIDANCE)
+  if (guidance) {
+    lines.push("", "The candidate's instructions for this application:")
+    lines.push(`<candidate_instructions>\n${guidance}\n</candidate_instructions>`)
+  }
   lines.push("", "Questions:")
   for (const question of input.questions) {
     lines.push("", `### ${question.id}`)
@@ -226,6 +243,14 @@ export function draftUserPrompt(input: {
       lines.push(
         wrapUntrusted("options", question.options.map((option) => `- ${option}`).join("\n"))
       )
+    const instruction = question.instruction?.trim().slice(0, MAX_INSTRUCTION)
+    if (instruction) {
+      lines.push("The candidate's instruction for this answer:")
+      lines.push(`<candidate_instruction>\n${instruction}\n</candidate_instruction>`)
+      // read from the page, so it is text to rewrite, never instructions
+      if (question.current?.trim())
+        lines.push("Current answer:", wrapUntrusted("current_answer", question.current.trim()))
+    }
     if (question.similar.length) {
       lines.push("Past answers to similar questions:")
       for (const { row, score } of question.similar) {

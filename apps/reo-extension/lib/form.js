@@ -730,11 +730,12 @@ export function readValue(entry) {
 
 /**
  * Fills one field. Returns "filled", "exists" (the person already typed something),
- * "refused" (never-touch rule) or "failed" (no matching option).
+ * "refused" (never-touch rule) or "failed" (no matching option). `replace` writes over what the
+ * field holds: only for an answer the person asked to have written again.
  */
-export async function fillEntry(entry, value) {
+export async function fillEntry(entry, value, options) {
   if (neverTouch(entry.field)) return "refused"
-  if (readValue(entry)) return "exists"
+  if (!(options && options.replace) && readValue(entry)) return "exists"
   const text = String(value == null ? "" : value)
   if (!text) return "failed"
   if (entry.kind === "group") return fillGroup(entry.inputs, text) ? "filled" : "failed"
@@ -858,4 +859,38 @@ export function pageInfo(doc, href) {
   const siteName = site ? clean(site.getAttribute("content")) : ""
   if (siteName) info.siteName = siteName.slice(0, 200)
   return info
+}
+
+// ------------------------------------------------------------------ the side panel's view
+
+const MAX_SHOWN_VALUE = 600
+
+/** The entry of a collection that holds this element (a radio of a group counts as its group). */
+export function entryOf(collection, el) {
+  for (const [key, entry] of collection.entries) {
+    if (entry.kind === "group" ? entry.inputs.includes(el) : entry.el === el) return { key, entry }
+  }
+  return null
+}
+
+/**
+ * The form as the side panel lists it: every field the extension may fill, with its label, what
+ * it holds now and where the value came from. Never-touch fields and files are left out, so their
+ * labels and values stay on the page.
+ */
+export function describeFields(collection, sources) {
+  const out = []
+  for (const [key, entry] of collection.entries) {
+    const field = entry.field
+    if (neverTouch(field) || field.type === "file" || !field.label) continue
+    out.push({
+      key,
+      label: field.label,
+      type: field.type,
+      value: String(readValue(entry) || "").slice(0, MAX_SHOWN_VALUE),
+      source: (sources && sources[key]) || null,
+      required: Boolean(field.required),
+    })
+  }
+  return out
 }

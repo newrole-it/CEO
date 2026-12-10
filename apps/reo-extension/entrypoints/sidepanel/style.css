@@ -1,0 +1,134 @@
+/* The side panel; the shared rules are in ../popup/style.css. */
+body.side {
+  min-width: 260px;
+}
+body.side .card {
+  margin-top: 0;
+  padding: 12px;
+}
+textarea {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-weight: 400;
+  resize: vertical;
+}
+summary {
+  cursor: pointer;
+  color: var(--link);
+}
+.notes {
+  margin-top: 8px;
+}
+.field-list {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.field-item {
+  display: grid;
+  gap: 2px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.field-item.draft {
+  border-left-color: #e6a700;
+}
+.field-item.filled {
+  border-left-color: var(--primary);
+}
+.field-item.on {
+  background: var(--soft);
+}
+.field-item .label {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.field-item .value {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+.chat {
+  display: grid;
+  gap: 6px;
+  max-height: 40vh;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+}
+.chat:empty {
+  display: none;
+}
+.chat li {
+  max-width: 92%;
+  padding: 6px 9px;
+  border-radius: 10px;
+  background: var(--soft);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.chat li.me {
+  justify-self: end;
+  background: var(--primary);
+  color: var(--on-primary);
+}
+.chat li.err {
+  color: var(--err);
+}
+.chat blockquote {
+  margin: 4px 0 0;
+  padding-left: 8px;
+  border-left: 2px solid var(--border);
+  color: var(--muted);
+  font-size: 12px;
+}
+.picked {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: var(--soft);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.picked.hidden {
+  display: none;
+}
+.x {
+  padding: 0 6px;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+.apply-row.here {
+  border-color: var(--primary);
+}
+.apply-row .apply-stage {
+  font-size: 12px;
+  font-weight: 600;
+}

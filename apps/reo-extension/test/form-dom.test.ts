@@ -30,7 +30,12 @@ const F = Form as unknown as {
     options?: { hostname?: string; force?: boolean }
   ): Element | null
   setNativeValue(el: Element, value: string): void
-  fillEntry(entry: Entry, value: string): Promise<string>
+  fillEntry(entry: Entry, value: string, options?: { replace?: boolean }): Promise<string>
+  entryOf(collection: Collection, el: Element): { key: string; entry: Entry } | null
+  describeFields(
+    collection: Collection,
+    sources?: Record<string, string>
+  ): { key: string; label: string; value: string; source: string | null; required: boolean }[]
   fillFile(el: Element, file: unknown): boolean
   readValue(entry: Entry): string
   submitLikeTarget(target: Element): Element | null
@@ -534,5 +539,56 @@ describe("justjoin.it's own apply form", () => {
     }
     expect(F.fillFile(entry.el, pdf)).toBe(true)
     expect(F.readValue(entry)).toBe("CV.pdf")
+  })
+})
+
+describe("for the side panel", () => {
+  const FORM = `
+    <form id="f">
+      <label for="why">Why us?</label><textarea id="why" name="why" required>Old answer.</textarea>
+      <label for="pw">Password</label><input id="pw" name="pw" type="password" value="secret">
+      <label for="cv">Resume</label><input id="cv" name="cv" type="file">
+      <label for="gender">Gender</label><input id="gender" name="gender" value="x">
+      <fieldset><legend>Remote?</legend>
+        <label><input type="radio" name="remote" value="y"> Yes</label>
+        <label><input type="radio" name="remote" value="n"> No</label>
+      </fieldset>
+    </form>`
+
+  it("keeps what the person typed unless asked to replace it", async () => {
+    document.body.innerHTML = FORM
+    const collection = F.collectFields(document.getElementById("f")!)
+    const entry = collection.entries.get("why")!
+    expect(await F.fillEntry(entry, "New.")).toBe("exists")
+    expect(entry.el.value).toBe("Old answer.")
+    expect(await F.fillEntry(entry, "New.", { replace: true })).toBe("filled")
+    expect(entry.el.value).toBe("New.")
+    // the never-touch rule holds whatever is asked
+    expect(await F.fillEntry(collection.entries.get("gender")!, "y", { replace: true })).toBe(
+      "refused"
+    )
+  })
+
+  it("describes the fields it may fill, and no secret, EEO field or file", () => {
+    document.body.innerHTML = FORM
+    const collection = F.collectFields(document.getElementById("f")!)
+    const described = F.describeFields(collection, { why: "ai" })
+    expect(described.map((field) => field.label)).toEqual(["Why us?", "Remote?"])
+    expect(described[0]).toMatchObject({
+      key: "why",
+      value: "Old answer.",
+      source: "ai",
+      required: true,
+    })
+    expect(JSON.stringify(described)).not.toContain("secret")
+  })
+
+  it("finds the field an element belongs to, a radio through its group", () => {
+    document.body.innerHTML = FORM
+    const collection = F.collectFields(document.getElementById("f")!)
+    expect(F.entryOf(collection, document.getElementById("why")!)?.key).toBe("why")
+    const radio = document.querySelector("input[value='n']")!
+    expect(F.entryOf(collection, radio)?.entry.field.label).toBe("Remote?")
+    expect(F.entryOf(collection, document.body)).toBeNull()
   })
 })

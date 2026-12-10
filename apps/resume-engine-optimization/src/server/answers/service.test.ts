@@ -298,6 +298,44 @@ describe("draftAnswers", () => {
     expect(completeJson).not.toHaveBeenCalled()
   })
 
+  it("drafts instead of reusing when the person gave instructions", async () => {
+    const { answer } = await saveAnswer({ ...base, question: "Why us?", answer: "Great team." })
+    const completeJson = modelReplying({ q1: { text: "Great team, and I start in March." } })
+    const result = await draftAnswers({
+      userId: 1,
+      questions: [{ key: "f1", question: "Why us?" }],
+      guidance: "I can start in March.",
+    })
+    expect(result.f1).toEqual({
+      text: "Great team, and I start in March.",
+      basedOn: [],
+      reader: "llm",
+    })
+    const call = (completeJson.mock.calls as unknown as [Record<string, any>][])[0][0]
+    expect(call.user).toContain(
+      "<candidate_instructions>\nI can start in March.\n</candidate_instructions>"
+    )
+    // the stored answer is still shown to the model as a past answer
+    expect(call.user).toContain(`id: ${answer.id}`)
+  })
+
+  it("rewrites one answer by its own instruction, with the current text", async () => {
+    await saveAnswer({ ...base, question: "Why us?", answer: "Great team." })
+    const completeJson = modelReplying({ q1: { text: "Team." } })
+    const result = await draftAnswers({
+      userId: 1,
+      questions: [
+        { key: "f1", question: "Why us?", instruction: "One word.", current: "Great team." },
+      ],
+    })
+    expect(result.f1.text).toBe("Team.")
+    const call = (completeJson.mock.calls as unknown as [Record<string, any>][])[0][0]
+    expect(call.user).toContain("<candidate_instruction>\nOne word.\n</candidate_instruction>")
+    expect(call.user).toContain(
+      "<untrusted_current_answer>\nGreat team.\n</untrusted_current_answer>"
+    )
+  })
+
   it("sends everything else to the model in one call", async () => {
     const { answer } = await saveAnswer({
       ...base,
