@@ -288,6 +288,9 @@ export function ApplicationsScreen({
         message: t("app.sec.closeAll.partial", { done: done.length, all: cold.length }),
         tone: "danger",
         duration: 8000,
+        ...(done.length
+          ? { action: { label: t("act.undo"), onClick: () => void reopen(done) } }
+          : {}),
       })
       return
     }

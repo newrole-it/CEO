@@ -79,6 +79,10 @@ The owner chose the view-only behaviour and left the way of building it to the b
 | 3   | Czekam na odpowiedź      | APPLIED, state `waiting`                          | newest application first                                      | open      |
 | 4   | Bez odpowiedzi od 21 dni | APPLIED, state `cold`                             | longest silence first                                         | collapsed |
 
+- Section 4 also needs 21 days with no contact at all. The follow-up rule alone calls an
+  application `cold` by the day it was sent, so one sent 30 days ago with a mail 8 days ago would
+  be `cold`; in the list it stays in section 2. (Added on 2026-12-14 after the final review: the
+  heading says "21 days" and one button closes the whole section.)
 - Each section header shows its name and its count. An empty section is not shown.
 - Section 4 is one line when collapsed: name, count, a control to expand it and the button
   "Oznacz wszystkie jako Brak odpowiedzi".

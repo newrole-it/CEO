@@ -1,5 +1,10 @@
 import { listRank } from "src/shared/applications"
-import { followupFor, type FollowupApplication, type FollowupRow } from "./followups"
+import {
+  COLD_AFTER_DAYS,
+  followupFor,
+  type FollowupApplication,
+  type FollowupRow,
+} from "./followups"
 
 /**
  * The sections of "Aktywne" in the tracker. Pure, so the screen can place a row again right after
@@ -7,7 +12,10 @@ import { followupFor, type FollowupApplication, type FollowupRow } from "./follo
  * followups.ts, so the list and the statistics page say the same about one application.
  *
  * progress: past APPLIED. nudge: applied, the day to follow up has come. waiting: applied, not
- * yet. cold: applied and silent past COLD_AFTER_DAYS.
+ * yet. cold: applied, and no contact for COLD_AFTER_DAYS. The follow-up rule alone calls an
+ * application cold by the day it was sent, even with a mail last week; here the section says
+ * "no reply for 21 days" and one button closes all of it, so the silence itself has to be that
+ * long. Such an application stays in nudge.
  */
 export const SECTIONS = ["progress", "nudge", "waiting", "cold"] as const
 export type Section = (typeof SECTIONS)[number]
@@ -44,7 +52,7 @@ export function placeApplication<T extends SectionInput>(
   const section: Section =
     row.status !== "APPLIED"
       ? "progress"
-      : followup.state === "cold"
+      : followup.state === "cold" && followup.daysQuiet >= COLD_AFTER_DAYS
         ? "cold"
         : followup.state === "waiting"
           ? "waiting"

@@ -52,6 +52,13 @@ describe("sections of the active list", () => {
     expect(section({ appliedAt: daysAgo(30) }, daysAgo(2))).toBe("waiting")
   })
 
+  it("is silent only after 21 days with no contact, however long ago it was sent", () => {
+    // sent 30 days ago, a mail 8 days ago: the follow-up rule calls it cold, the list does not
+    expect(section({ appliedAt: daysAgo(30) }, daysAgo(8))).toBe("nudge")
+    expect(section({ appliedAt: daysAgo(60) }, daysAgo(20))).toBe("nudge")
+    expect(section({ appliedAt: daysAgo(60) }, daysAgo(21))).toBe("cold")
+  })
+
   it("the person's own date wins over the 21 days", () => {
     expect(section({ appliedAt: daysAgo(40), nextStepAt: daysAgo(-5) })).toBe("waiting")
     expect(section({ appliedAt: daysAgo(40), nextStepAt: daysAgo(1) })).toBe("nudge")
