@@ -13,11 +13,12 @@ import {
   Upload,
 } from "lucide-react"
 import { useCopy } from "src/app/i18n/Locale"
-import { numberFormat, type CopyKey } from "src/app/i18n/copy"
+import { numberFormat, pluralKind, type CopyKey } from "src/app/i18n/copy"
 import { Button, ButtonLink, buttonClass } from "@newrole/ui/Button"
 import { useToast } from "@newrole/ui/interactive"
 import { EmptyState } from "@newrole/ui/primitives"
 import { computeStats, matchesQuery, nextClosedAtStage } from "src/server/applications/logic"
+import { coldOpen, SECTIONS, sectionRows, splitSettled } from "src/server/applications/sections"
 import { statusLabel, type ApplicationStatus } from "src/shared/applications"
 import updateApplication from "./mutations/updateApplication"
 import importApplicationsCsv from "./mutations/importApplicationsCsv"
@@ -40,6 +41,7 @@ import createApplication from "./mutations/createApplication"
 export function ApplicationsScreen({
   signedIn,
   initialRows,
+  contacts,
   initialGroup,
   initialOpenId,
   sheetUrl,
@@ -49,6 +51,8 @@ export function ApplicationsScreen({
 }: {
   signedIn: boolean
   initialRows: AppRow[]
+  /** When each application last had a note or a mail (ISO), by its id; read when the page loads */
+  contacts: Record<string, string>
   /** The offers the person keeps and has not applied to yet, newest first: "Do wysłania" */
   offers: OfferRow[]
   /** A link for "Dodaj ofertę" to read at once (?add=, from the extension) */
@@ -68,6 +72,7 @@ export function ApplicationsScreen({
   const [group, setGroup] = useState<AppGroup>(initialGroup)
   const [q, setQ] = useState("")
   const [sort, setSort] = useState<Sort | null>(null)
+  const [coldOpened, setColdOpened] = useState(false)
   const [openId, setOpenId] = useState<string | null>(initialOpenId)
   const [revision, setRevision] = useState(0)
   const [importing, setImporting] = useState(false)
@@ -233,6 +238,78 @@ export function ApplicationsScreen({
     const label = (row: AppRow) => t(sourceKey(row.source))
     return filtered.sort(sort ? compareBy(sort, locale, label) : defaultOrder)
   }, [rows, group, q, sort, locale, t])
+
+  /** "Aktywne" in sections; a sort by a column orders the rows inside each of them. */
+  const sections = useMemo(() => {
+    if (group !== "active") return null
+    const out = sectionRows(visible, contacts, new Date())
+    if (!sort) return out
+    const position = new Map(visible.map((row, index) => [row.id, index]))
+    for (const section of SECTIONS) {
+      out[section].sort((a, b) => (position.get(a.row.id) ?? 0) - (position.get(b.row.id) ?? 0))
+    }
+    return out
+  }, [group, visible, contacts, sort])
+
+  /** Every application silent past the limit becomes "Brak odpowiedzi", after a yes. */
+  async function closeCold() {
+    const cold = sections?.cold.map((placed) => placed.row) ?? []
+    if (!cold.length) return
+    const status = statusLabel("GHOSTED", locale)
+    const many = pluralKind(cold.length, locale)
+    const question = t(`app.sec.closeAll.confirm.${many}` as CopyKey, { n: cold.length, status })
+    if (!window.confirm(question)) return
+    const ids = new Set(cold.map((row) => row.id))
+    const at = new Date().toISOString()
+    setRows((current) =>
+      current.map((row) =>
+        ids.has(row.id)
+          ? {
+              ...row,
+              status: "GHOSTED",
+              stageNote: null,
+              statusChangedAt: at,
+              closedAtStage: nextClosedAtStage(row.status, row.closedAtStage, "GHOSTED"),
+            }
+          : row
+      )
+    )
+    const results = await Promise.allSettled(
+      cold.map((row) =>
+        invoke(updateApplication, { id: row.id, status: "GHOSTED", stageNote: null })
+      )
+    )
+    const { done, failed } = splitSettled(cold, results)
+    for (const result of results) if (result.status === "fulfilled") replace(toRow(result.value))
+    failed.forEach(replace)
+    setRevision((value) => value + 1)
+    if (failed.length) {
+      toast.show({
+        message: t("app.sec.closeAll.partial", { done: done.length, all: cold.length }),
+        tone: "danger",
+        duration: 8000,
+      })
+      return
+    }
+    toast.show({
+      message: t(`app.sec.closeAll.done.${many}` as CopyKey, { n: done.length, status }),
+      action: { label: t("act.undo"), onClick: () => void reopen(done) },
+    })
+  }
+
+  /** Undo of closeCold: the applications go back to "Aplikowano". */
+  async function reopen(closed: AppRow[]) {
+    const results = await Promise.allSettled(
+      closed.map((row) =>
+        invoke(updateApplication, { id: row.id, status: "APPLIED", stageNote: row.stageNote })
+      )
+    )
+    for (const result of results) if (result.status === "fulfilled") replace(toRow(result.value))
+    setRevision((value) => value + 1)
+    if (results.some((result) => result.status === "rejected")) {
+      toast.show({ message: t("app.err.save"), tone: "danger" })
+    }
+  }
 
   function onSort(key: SortKey) {
     setSort((current) =>
@@ -460,6 +537,10 @@ export function ApplicationsScreen({
                   onOpen={open}
                   onStatus={(row, status) => void changeStatus(row, status)}
                   matches={matches}
+                  sections={sections ?? undefined}
+                  coldOpen={coldOpen(coldOpened, q, sections?.cold.length ?? 0)}
+                  onToggleCold={() => setColdOpened((value) => !value)}
+                  onCloseCold={() => void closeCold()}
                 />
               </div>
             ) : (

@@ -3,9 +3,10 @@
 import Link from "next/link"
 import { ArrowDownUp, ArrowDown, ArrowUp, ExternalLink, Gauge } from "lucide-react"
 import { useCopy } from "src/app/i18n/Locale"
-import type { CopyKey } from "src/app/i18n/copy"
+import { pluralKind, type CopyKey } from "src/app/i18n/copy"
 import { CompanyInitial } from "@newrole/ui/primitives"
 import { cx } from "@newrole/ui/cx"
+import { Button } from "@newrole/ui/Button"
 import {
   APPLICATION_STATUSES,
   listRank,
@@ -14,7 +15,18 @@ import {
   statusLabel,
   type ApplicationStatus,
 } from "src/shared/applications"
-import { dayLabel, daysLabel, daysSince, isOverdue, longDate, sourceKey, type AppRow } from "./rows"
+import {
+  dayLabel,
+  daysCountLabel,
+  daysLabel,
+  daysSince,
+  isOverdue,
+  longDate,
+  sourceKey,
+  type AppRow,
+} from "./rows"
+import { COLD_AFTER_DAYS } from "src/server/applications/followups"
+import { SECTIONS, type Placed, type Section } from "src/server/applications/sections"
 import { StatusSelect } from "./StatusSelect"
 import type { MatchScore } from "src/server/cv/match-rounds"
 
@@ -127,6 +139,68 @@ function OfferLink({ row }: { row: AppRow }) {
   )
 }
 
+/**
+ * How long: for an application still waiting for a first reply, the days of silence by the
+ * follow-up rule; past that, the days in the stage, with a note when it has gone quiet.
+ */
+function InStage({ row, placed }: { row: AppRow; placed?: Placed<AppRow> }) {
+  const { t, locale } = useCopy()
+  if (!placed) return <>{daysLabel(row.statusChangedAt, t)}</>
+  const { followup, section } = placed
+  if (section !== "progress") return <>{daysCountLabel(followup.daysQuiet, t)}</>
+  const quiet = followup.kind === "after-reply" && followup.state !== "waiting"
+  return (
+    <>
+      {daysLabel(row.statusChangedAt, t)}
+      {quiet ? (
+        <span className="apps-sub">
+          {t(`app.badge.quiet.${pluralKind(followup.daysQuiet, locale)}` as CopyKey, {
+            n: followup.daysQuiet,
+          })}
+        </span>
+      ) : null}
+    </>
+  )
+}
+
+/** The heading of a section of "Aktywne"; the silent one can be opened and closed in one go. */
+function SectionHead({
+  section,
+  count,
+  open,
+  onToggle,
+  onCloseAll,
+}: {
+  section: Section
+  count: number
+  open: boolean
+  onToggle?: () => void
+  onCloseAll?: () => void
+}) {
+  const { t, locale } = useCopy()
+  return (
+    <span className="apps-section__head">
+      <span className="apps-section__name">
+        {t(`app.sec.${section}` as CopyKey, { n: COLD_AFTER_DAYS })}
+      </span>
+      <span className="badge num">{count}</span>
+      {section === "cold" ? (
+        <span className="apps-section__actions">
+          <Button size="sm" variant="ghost" aria-expanded={open} onClick={onToggle}>
+            {t(open ? "app.sec.hide" : "app.sec.show")}
+          </Button>
+          <Button size="sm" variant="ghost" onClick={onCloseAll}>
+            {t("app.sec.closeAll", { status: statusLabel("GHOSTED", locale) })}
+          </Button>
+        </span>
+      ) : null}
+    </span>
+  )
+}
+
+type Entry = { row: AppRow; placed?: Placed<AppRow> }
+type Block = { section: Section | null; entries: Entry[]; open: boolean }
+
 export function ApplicationTable({
   rows,
   sort,
@@ -136,7 +210,12 @@ export function ApplicationTable({
   onStatus,
   listId,
   matches,
+  sections,
+  coldOpen = false,
+  onToggleCold,
+  onCloseCold,
 }: {
+  /** The rows in their order; not read when sections is set */
   rows: AppRow[]
   sort: Sort | null
   onSort: (key: SortKey) => void
@@ -146,8 +225,33 @@ export function ApplicationTable({
   listId: string
   /** By the offer's id */
   matches: Record<string, MatchScore>
+  /** "Aktywne": the rows by section, each in its order. Without it the list is flat. */
+  sections?: Record<Section, Placed<AppRow>[]>
+  /** Is the silent section shown open */
+  coldOpen?: boolean
+  onToggleCold?: () => void
+  onCloseCold?: () => void
 }) {
   const { t, locale } = useCopy()
+
+  const blocks: Block[] = sections
+    ? SECTIONS.filter((section) => sections[section].length).map((section) => ({
+        section,
+        entries: sections[section].map((placed) => ({ row: placed.row, placed })),
+        open: section !== "cold" || coldOpen,
+      }))
+    : [{ section: null, entries: rows.map((row) => ({ row })), open: true }]
+
+  const sectionHead = (block: Block) =>
+    block.section ? (
+      <SectionHead
+        section={block.section}
+        count={block.entries.length}
+        open={block.open}
+        onToggle={onToggleCold}
+        onCloseAll={onCloseCold}
+      />
+    ) : null
 
   const head = (key: SortKey, label: string) => {
     const active = sort?.key === key
@@ -189,115 +293,143 @@ export function ApplicationTable({
               </th>
             </tr>
           </thead>
-          <tbody>
-            {rows.map((row) => (
-              <tr
-                key={row.id}
-                onClick={() => onOpen(row.id)}
-                aria-current={openId === row.id ? "true" : undefined}
-              >
-                <td>
-                  <span className="row" style={{ flexWrap: "nowrap", gap: 10 }}>
-                    <CompanyInitial name={row.company} />
-                    <button
-                      type="button"
-                      className="apps-open"
-                      aria-label={t("app.openDetails", { company: row.company, title: row.title })}
-                      onClick={(event) => {
-                        event.stopPropagation()
-                        onOpen(row.id)
-                      }}
-                    >
-                      {row.company}
-                    </button>
-                  </span>
-                </td>
-                <td className="apps-title">
-                  {row.title}
-                  {row.stageNote ? <span className="apps-sub">{row.stageNote}</span> : null}
-                  <OfferMeta row={row} />
-                  <MatchLink row={row} match={row.jobId ? matches[row.jobId] : undefined} />
-                </td>
-                <td>
-                  <StatusSelect
-                    value={row.status}
-                    label={t("app.changeStatus", { company: row.company, title: row.title })}
-                    onChange={(status) => onStatus(row, status)}
-                  />
-                  <ClosedAfter row={row} />
-                </td>
-                <td className="num" title={longDate(row.statusChangedAt, locale)}>
-                  {daysLabel(row.statusChangedAt, t)}
-                </td>
-                <td className="num" title={longDate(row.appliedAt, locale)}>
-                  {dayLabel(row.appliedAt, locale)}
-                </td>
-                <td className="apps-stated">
-                  {row.statedSalary ?? <span className="subtle">—</span>}
-                </td>
-                <td>
-                  <NextStep row={row} />
-                </td>
-                <td>
-                  <span className="badge">{t(sourceKey(row.source))}</span>
-                </td>
-                <td>
-                  <OfferLink row={row} />
-                </td>
-              </tr>
-            ))}
-          </tbody>
+          {blocks.map((block) => (
+            <tbody key={block.section ?? "all"}>
+              {block.section ? (
+                <tr className="apps-section">
+                  <th scope="rowgroup" colSpan={9}>
+                    {sectionHead(block)}
+                  </th>
+                </tr>
+              ) : null}
+              {(block.open ? block.entries : []).map(({ row, placed }) => (
+                <tr
+                  key={row.id}
+                  onClick={() => onOpen(row.id)}
+                  aria-current={openId === row.id ? "true" : undefined}
+                >
+                  <td>
+                    <span className="row" style={{ flexWrap: "nowrap", gap: 10 }}>
+                      <CompanyInitial name={row.company} />
+                      <button
+                        type="button"
+                        className="apps-open"
+                        aria-label={t("app.openDetails", {
+                          company: row.company,
+                          title: row.title,
+                        })}
+                        onClick={(event) => {
+                          event.stopPropagation()
+                          onOpen(row.id)
+                        }}
+                      >
+                        {row.company}
+                      </button>
+                    </span>
+                  </td>
+                  <td className="apps-title">
+                    {row.title}
+                    {row.stageNote ? <span className="apps-sub">{row.stageNote}</span> : null}
+                    <OfferMeta row={row} />
+                    <MatchLink row={row} match={row.jobId ? matches[row.jobId] : undefined} />
+                  </td>
+                  <td>
+                    <StatusSelect
+                      value={row.status}
+                      label={t("app.changeStatus", { company: row.company, title: row.title })}
+                      onChange={(status) => onStatus(row, status)}
+                    />
+                    <ClosedAfter row={row} />
+                  </td>
+                  <td
+                    className="num"
+                    title={
+                      placed && placed.section !== "progress"
+                        ? undefined
+                        : longDate(row.statusChangedAt, locale)
+                    }
+                  >
+                    <InStage row={row} placed={placed} />
+                  </td>
+                  <td className="num" title={longDate(row.appliedAt, locale)}>
+                    {dayLabel(row.appliedAt, locale)}
+                  </td>
+                  <td className="apps-stated">
+                    {row.statedSalary ?? <span className="subtle">—</span>}
+                  </td>
+                  <td>
+                    <NextStep row={row} />
+                  </td>
+                  <td>
+                    <span className="badge">{t(sourceKey(row.source))}</span>
+                  </td>
+                  <td>
+                    <OfferLink row={row} />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          ))}
         </table>
       </div>
 
       <ul className="apps-mobile">
-        {rows.map((row) => (
-          <li key={row.id} className="card apps-card">
-            <CompanyInitial name={row.company} />
-            <div className="apps-card__main">
-              <button
-                type="button"
-                className="apps-open"
-                aria-label={t("app.openDetails", { company: row.company, title: row.title })}
-                onClick={() => onOpen(row.id)}
-              >
-                {row.company}
-              </button>
-              <span>{row.title}</span>
-              <OfferMeta row={row} />
-              <MatchLink row={row} match={row.jobId ? matches[row.jobId] : undefined} />
-              <span className="apps-card__meta">
-                {t("app.col.applied")} {dayLabel(row.appliedAt, locale)} ·{" "}
-                {t(sourceKey(row.source))}
-              </span>
-              {row.statedSalary ? (
+        {blocks.flatMap((block) => [
+          block.section ? (
+            <li key={`head-${block.section}`} className="apps-section">
+              {sectionHead(block)}
+            </li>
+          ) : null,
+          ...(block.open ? block.entries : []).map(({ row, placed }) => (
+            <li key={row.id} className="card apps-card">
+              <CompanyInitial name={row.company} />
+              <div className="apps-card__main">
+                <button
+                  type="button"
+                  className="apps-open"
+                  aria-label={t("app.openDetails", { company: row.company, title: row.title })}
+                  onClick={() => onOpen(row.id)}
+                >
+                  {row.company}
+                </button>
+                <span>{row.title}</span>
+                <OfferMeta row={row} />
+                <MatchLink row={row} match={row.jobId ? matches[row.jobId] : undefined} />
                 <span className="apps-card__meta">
-                  {t("app.col.stated")}: {row.statedSalary}
+                  {t("app.col.applied")} {dayLabel(row.appliedAt, locale)} ·{" "}
+                  {t(sourceKey(row.source))}
                 </span>
+                {row.statedSalary ? (
+                  <span className="apps-card__meta">
+                    {t("app.col.stated")}: {row.statedSalary}
+                  </span>
+                ) : null}
+              </div>
+              <div className="apps-card__row">
+                <StatusSelect
+                  value={row.status}
+                  label={t("app.changeStatus", { company: row.company, title: row.title })}
+                  onChange={(status) => onStatus(row, status)}
+                />
+                <span className="t-sm muted">
+                  <InStage row={row} placed={placed} />
+                </span>
+                <OfferLink row={row} />
+              </div>
+              {row.stageNote || row.closedAtStage ? (
+                <div className="apps-card__next">
+                  {row.stageNote ? <span className="apps-sub">{row.stageNote}</span> : null}
+                  <ClosedAfter row={row} />
+                </div>
               ) : null}
-            </div>
-            <div className="apps-card__row">
-              <StatusSelect
-                value={row.status}
-                label={t("app.changeStatus", { company: row.company, title: row.title })}
-                onChange={(status) => onStatus(row, status)}
-              />
-              <span className="t-sm muted">{daysLabel(row.statusChangedAt, t)}</span>
-              <OfferLink row={row} />
-            </div>
-            {row.stageNote || row.closedAtStage ? (
-              <div className="apps-card__next">
-                {row.stageNote ? <span className="apps-sub">{row.stageNote}</span> : null}
-                <ClosedAfter row={row} />
-              </div>
-            ) : null}
-            {(row.nextStep || row.nextStepAt) && isActiveStatus(row.status) ? (
-              <div className="apps-card__next">
-                <NextStep row={row} />
-              </div>
-            ) : null}
-          </li>
-        ))}
+              {(row.nextStep || row.nextStepAt) && isActiveStatus(row.status) ? (
+                <div className="apps-card__next">
+                  <NextStep row={row} />
+                </div>
+              ) : null}
+            </li>
+          )),
+        ])}
       </ul>
     </div>
   )

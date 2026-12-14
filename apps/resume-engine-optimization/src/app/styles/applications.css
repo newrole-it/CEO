@@ -207,6 +207,35 @@
 .apps-table tbody tr[aria-current="true"] {
   background: var(--surface-2);
 }
+/* a section of "Aktywne": its heading is a row of the table, or an item of the mobile list */
+.apps-table tbody tr.apps-section {
+  cursor: default;
+}
+.apps-table tbody tr.apps-section:hover {
+  background: none;
+}
+.apps-table tr.apps-section th {
+  padding-top: 20px;
+  text-align: left;
+}
+.apps-section__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.apps-section__name {
+  font-weight: 600;
+}
+.apps-section__actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-left: auto;
+}
+li.apps-section {
+  margin-top: 12px;
+}
 .apps-table th[aria-sort] {
   padding: 0;
 }
