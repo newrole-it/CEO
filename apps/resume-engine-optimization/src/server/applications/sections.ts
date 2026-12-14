@@ -89,3 +89,19 @@ export function sectionRows<T extends SectionInput>(
   for (const section of SECTIONS) out[section].sort(compareInSection(section))
   return out
 }
+
+/** Is the collapsed section shown open: the person opened it, or a search matches a row in it. */
+export function coldOpen(opened: boolean, query: string, coldCount: number): boolean {
+  return opened || (query.trim() !== "" && coldCount > 0)
+}
+
+/** The rows of a batch whose save went through, and the ones to put back. */
+export function splitSettled<T>(
+  rows: T[],
+  results: PromiseSettledResult<unknown>[]
+): { done: T[]; failed: T[] } {
+  return {
+    done: rows.filter((_, index) => results[index]?.status === "fulfilled"),
+    failed: rows.filter((_, index) => results[index]?.status !== "fulfilled"),
+  }
+}

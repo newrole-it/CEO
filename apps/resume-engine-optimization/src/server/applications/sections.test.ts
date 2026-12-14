@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest"
-import { placeApplication, sectionRows, type Section, type SectionInput } from "./sections"
+import {
+  coldOpen,
+  placeApplication,
+  sectionRows,
+  splitSettled,
+  type Section,
+  type SectionInput,
+} from "./sections"
 
 const NOW = new Date("2026-12-14T12:00:00")
 
@@ -83,5 +90,28 @@ describe("sections of the active list", () => {
     const out = sectionRows([app({ id: "x", appliedAt: daysAgo(30) })], { x: daysAgo(2) }, NOW)
     expect(out.waiting.map((placed) => placed.row.id)).toEqual(["x"])
     expect(out.cold).toEqual([])
+  })
+})
+
+describe("the screen's helpers", () => {
+  it("opens the silent section when asked, or when a search finds a row in it", () => {
+    expect(coldOpen(false, "", 3)).toBe(false)
+    expect(coldOpen(true, "", 3)).toBe(true)
+    expect(coldOpen(false, " allegro ", 2)).toBe(true)
+    expect(coldOpen(false, "allegro", 0)).toBe(false)
+    expect(coldOpen(false, "   ", 2)).toBe(false)
+  })
+
+  it("splits a batch into what was saved and what was not", () => {
+    expect(
+      splitSettled(
+        ["a", "b"],
+        [
+          { status: "fulfilled", value: 1 },
+          { status: "rejected", reason: new Error("x") },
+        ]
+      )
+    ).toEqual({ done: ["a"], failed: ["b"] })
+    expect(splitSettled([], [])).toEqual({ done: [], failed: [] })
   })
 })
