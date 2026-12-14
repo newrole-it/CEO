@@ -253,14 +253,23 @@ describe("stats and ordering", () => {
     expect(computeStats([], now).responseRate).toBeNull()
   })
 
-  it("sorts by funnel order, then newest first", () => {
+  it("puts later stages first, then applied, then closed; newest first inside", () => {
     const rows = [
-      { id: "a", status: "REJECTED", appliedAt: new Date("2026-10-10") },
-      { id: "b", status: "INTERVIEW", appliedAt: new Date("2026-10-01") },
-      { id: "c", status: "APPLIED", appliedAt: new Date("2026-10-02") },
-      { id: "d", status: "APPLIED", appliedAt: new Date("2026-10-05") },
+      { id: "rej", status: "REJECTED", appliedAt: new Date("2026-10-10") },
+      { id: "int", status: "INTERVIEW", appliedAt: new Date("2026-10-01") },
+      { id: "old", status: "APPLIED", appliedAt: new Date("2026-10-02") },
+      { id: "new", status: "APPLIED", appliedAt: new Date("2026-10-05") },
+      { id: "offer", status: "OFFER", appliedAt: new Date("2026-09-01") },
+      { id: "odd", status: "SOMETHING", appliedAt: new Date("2026-10-20") },
     ]
-    expect([...rows].sort(compareApplications).map((row) => row.id)).toEqual(["d", "c", "b", "a"])
+    expect([...rows].sort(compareApplications).map((row) => row.id)).toEqual([
+      "offer",
+      "int",
+      "new",
+      "old",
+      "rej",
+      "odd",
+    ])
   })
 })
 
