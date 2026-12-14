@@ -79,6 +79,29 @@ export function isActiveStatus(status: string): boolean {
   return (ACTIVE_STATUSES as readonly string[]).includes(status)
 }
 
+const LIST_ORDER = [
+  "OFFER",
+  "FINAL",
+  "TASK",
+  "INTERVIEW",
+  "SCREENING",
+  "APPLIED",
+  "ACCEPTED",
+  "REJECTED",
+  "WITHDRAWN",
+  "GHOSTED",
+  "DELETED",
+] as const satisfies readonly ApplicationStatus[]
+
+/**
+ * Where a status sits in a list: the furthest active stage first, then applied, then closed.
+ * A status the code does not know goes last.
+ */
+export function listRank(status: string): number {
+  const index = (LIST_ORDER as readonly string[]).indexOf(status)
+  return index < 0 ? LIST_ORDER.length : index
+}
+
 /** A reply came back: anything past APPLIED except silence. */
 export function gotResponse(status: string): boolean {
   return status !== "APPLIED" && status !== "GHOSTED"

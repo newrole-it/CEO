@@ -2,6 +2,7 @@ import { fold } from "@newrole/matching/text"
 import {
   APPLICATION_SOURCES,
   APPLICATION_STATUSES,
+  listRank,
   ACTIVE_STATUSES,
   CLOSED_STATUSES,
   gotResponse,
@@ -495,16 +496,12 @@ function startOfDay(now: Date): number {
   return day.getTime()
 }
 
-/** Funnel order (active first), then the newest application first. */
+/** Later stages first, then applied, then closed; inside a status the newest application first. */
 export function compareApplications(
   a: { status: string; appliedAt: Date },
   b: { status: string; appliedAt: Date }
 ): number {
-  const rank = (status: string) => {
-    const index = (APPLICATION_STATUSES as readonly string[]).indexOf(status)
-    return index < 0 ? APPLICATION_STATUSES.length : index
-  }
-  return rank(a.status) - rank(b.status) || b.appliedAt.getTime() - a.appliedAt.getTime()
+  return listRank(a.status) - listRank(b.status) || b.appliedAt.getTime() - a.appliedAt.getTime()
 }
 
 /** Case- and diacritics-insensitive "contains" on company and role. */

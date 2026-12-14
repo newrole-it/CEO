@@ -8,6 +8,7 @@ import { CompanyInitial } from "@newrole/ui/primitives"
 import { cx } from "@newrole/ui/cx"
 import {
   APPLICATION_STATUSES,
+  listRank,
   isActiveStatus,
   STAGE_RECORDING_STATUSES,
   statusLabel,
@@ -21,11 +22,12 @@ export type SortKey =
   "company" | "title" | "status" | "inStage" | "applied" | "stated" | "next" | "source"
 export type Sort = { key: SortKey; dir: "asc" | "desc" }
 
+/** The funnel order, for a sort by the status column. */
 const rank = (status: string) => (APPLICATION_STATUSES as readonly string[]).indexOf(status)
 
-/** Funnel order, then the newest application first (same as the sheet). */
+/** Later stages first, then applied, then closed; newest first inside (same as the sheet). */
 export function defaultOrder(a: AppRow, b: AppRow): number {
-  return rank(a.status) - rank(b.status) || b.appliedAt.localeCompare(a.appliedAt)
+  return listRank(a.status) - listRank(b.status) || b.appliedAt.localeCompare(a.appliedAt)
 }
 
 export function compareBy(sort: Sort, locale: string, label: (row: AppRow) => string) {

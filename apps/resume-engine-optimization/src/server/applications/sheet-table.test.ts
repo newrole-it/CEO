@@ -89,16 +89,16 @@ describe("sheet table", () => {
     expect(buildSheetTable([], { locale: "en" }).header[2]).toBe("Company")
   })
 
-  it("puts active applications first, numbers them and leaves deleted ones out", () => {
+  it("puts later stages first, then applied, then closed, numbers them and leaves deleted ones out", () => {
     const table = buildSheetTable([
       app({ id: "a", company: "A", status: "REJECTED", closedAtStage: "INTERVIEW" }),
       app({ id: "b", company: "B", status: "OFFER" }),
       app({ id: "d", company: "D", appliedAt: new Date("2026-10-20T10:00:00Z") }),
       app({ id: "x", company: "X", status: "DELETED" }),
     ])
-    expect(table.rows.map((row) => row[2])).toEqual(["D", "B", "A"])
+    expect(table.rows.map((row) => row[2])).toEqual(["B", "D", "A"])
     expect(table.rows.map((row) => row[0])).toEqual(["1", "2", "3"])
-    expect(table.ids).toEqual(["d", "b", "a"])
+    expect(table.ids).toEqual(["b", "d", "a"])
     expect(table.rows[2][6]).toBe("Odrzucono")
     expect(table.rows[2][8]).toBe("Po etapie: Rozmowy")
   })
