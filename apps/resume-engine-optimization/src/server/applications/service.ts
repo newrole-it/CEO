@@ -558,6 +558,22 @@ export async function listApplications(
     .map(toApplicationView)
 }
 
+/**
+ * When each of the person's applications last had a contact on its timeline (a note or a mail):
+ * application id → ISO time. An application with none is left out. The tracker's sections need
+ * it (sections.ts), and the list rows carry no timeline.
+ */
+export async function lastContacts(userId: number): Promise<Record<string, string>> {
+  const rows = await db.applicationEvent.groupBy({
+    by: ["applicationId"],
+    where: { type: { in: ["note", "mail"] }, application: { userId } },
+    _max: { at: true },
+  })
+  return Object.fromEntries(
+    rows.flatMap((row) => (row._max.at ? [[row.applicationId, row._max.at.toISOString()]] : []))
+  )
+}
+
 export async function getApplication(
   userId: number,
   id: string
