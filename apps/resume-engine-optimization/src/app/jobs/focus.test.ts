@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from "vitest"
-import { afterAdd, afterDismiss, afterEvaluate, focusTarget, RESULTS_FOCUS } from "./focus"
+import { afterAdd, afterDismiss, focusTarget, RESULTS_FOCUS } from "./focus"
 
 /**
- * The page (JobSearchScreen) cannot be drawn in a test: it imports the server actions, which load
+ * The page (ListingScreen) cannot be drawn in a test: it imports the server actions, which load
  * the database. Its focus decisions live in ./focus, tested here on a page drawn by hand.
  */
 
@@ -35,17 +35,6 @@ describe("focus after a row's action", () => {
   it("Add: the row's Open link that replaced Add", () => {
     page(`<a href="/offers/j1" data-focus="open-r1"></a><button data-focus="toggle-r1"></button>`)
     expect(focused(afterAdd("r1"))).toBe("open-r1")
-  })
-
-  it("Evaluate: the moved row's toggle; in the closed weaker list, its summary", () => {
-    page(`<table><tr><td><button data-focus="toggle-r1"></button></td></tr></table>`)
-    expect(focused(afterEvaluate("r1"))).toBe("toggle-r1")
-    page(
-      `<details><summary data-focus="weaker"></summary><div><button data-focus="toggle-r1"></button></div></details>`
-    )
-    expect(focused(afterEvaluate("r1"))).toBe("weaker")
-    document.querySelector("details")!.open = true
-    expect(focused(afterEvaluate("r1"))).toBe("toggle-r1")
   })
 
   it("nothing on the page that a candidate names: no target", () => {

@@ -7,7 +7,9 @@ import {
   externalIdFromPath,
   hasMorePlaces,
   listWorkdayCxs,
+  MAX_THROTTLE_WAITS,
   postedFromText,
+  THROTTLE_WAIT_MS,
   splitFacet,
   type CxsFacet,
 } from "./workday-cxs"
@@ -26,13 +28,23 @@ type Posting = { title: string; externalPath: string; locationsText: string; pos
 /** A fake tenant: postings, each in one or more countries, served the way the search serves them. */
 function tenant(
   postings: Array<Posting & { countries: string[] }>,
-  cap = 2000
-): HttpClient & { calls: number } {
+  cap = 2000,
+  /** True for a call (1-based, searches and posting pages together) the tenant answers 429. */
+  throttled: (call: number) => boolean = () => false
+): HttpClient & { calls: number; searches: Array<Record<string, string[]>> } {
   const countryIds = [...new Set(postings.flatMap((posting) => posting.countries))]
+  const tooMany = {
+    url: "",
+    status: 429,
+    body: "<html>Security Check</html>",
+    contentType: "text/html",
+  }
   const client = {
     calls: 0,
+    searches: [] as Array<Record<string, string[]>>,
     async get() {
       client.calls += 1
+      if (throttled(client.calls)) return tooMany
       return {
         url: "",
         status: 200,
@@ -49,11 +61,13 @@ function tenant(
     },
     async post(_url: string, body: string) {
       client.calls += 1
+      if (throttled(client.calls)) return tooMany
       const request = JSON.parse(body) as {
         offset: number
         limit: number
         appliedFacets: Record<string, string[]>
       }
+      client.searches.push(request.appliedFacets)
       const country = request.appliedFacets.locationCountry?.[0]
       const slice = country ? postings.filter((p) => p.countries.includes(country)) : postings
       // Past the cap the real search returns the first page again.
@@ -89,7 +103,10 @@ function tenant(
       }
     },
   }
-  return client as unknown as HttpClient & { calls: number }
+  return client as unknown as HttpClient & {
+    calls: number
+    searches: Array<Record<string, string[]>>
+  }
 }
 
 function postings(count: number, countries: (index: number) => string[]) {
@@ -185,6 +202,74 @@ describe("Workday search inventory", () => {
     expect(new Set(listed?.jobs.map((job) => job.externalId)).size).toBe(3000)
     expect(listed?.complete).toBe(true)
     expect(listed?.listedCount).toBe(3000)
+  })
+
+  it("reads the first countries' slice before the rest of the tenant", async () => {
+    const http = tenant(postings(70, (index) => [index < 50 ? "Germany" : "Poland"]))
+    const listed = await listWorkdayCxs(target, http, robots, new Date(), {
+      firstCountries: ["PL"],
+      sleep: async () => undefined,
+    })
+    // The unfiltered first page, then Poland's slice, then the other unfiltered pages.
+    expect(http.searches[0]).toEqual({})
+    expect(http.searches[1]).toEqual({ locationCountry: ["Poland"] })
+    expect(listed?.jobs).toHaveLength(70)
+    expect(listed?.complete).toBe(true)
+    const polish = listed!.jobs.filter((job) => job.countryCodes?.includes("Poland"))
+    expect(polish).toHaveLength(20)
+  })
+
+  it("waits out a 429, slows the host and reads the rest", async () => {
+    const waits: number[] = []
+    const http = tenant(
+      postings(60, () => ["Poland"]),
+      2000,
+      (call) => call === 2
+    )
+    const listed = await listWorkdayCxs(target, http, robots, new Date(), {
+      firstCountries: [],
+      sleep: async (ms) => {
+        waits.push(ms)
+      },
+    })
+    expect(waits).toEqual([THROTTLE_WAIT_MS])
+    expect(listed?.jobs).toHaveLength(60)
+    expect(listed?.complete).toBe(true)
+  })
+
+  it("stops after repeated 429s and keeps what it read, as an incomplete read", async () => {
+    const waits: number[] = []
+    const http = tenant(
+      postings(60, () => ["Poland"]),
+      2000,
+      (call) => call > 1
+    )
+    const listed = await listWorkdayCxs(target, http, robots, new Date(), {
+      firstCountries: [],
+      sleep: async (ms) => {
+        waits.push(ms)
+      },
+    })
+    expect(waits).toHaveLength(MAX_THROTTLE_WAITS)
+    expect(listed?.proven).toBe(true)
+    expect(listed?.jobs).toHaveLength(20)
+    expect(listed?.complete).toBe(false)
+    expect(listed?.note).toMatch(/429/)
+  })
+
+  it("reports a tenant that throttles its first search as not read, with a 429 note", async () => {
+    const http = tenant(
+      postings(5, () => ["Poland"]),
+      2000,
+      () => true
+    )
+    const listed = await listWorkdayCxs(target, http, robots, new Date(), {
+      firstCountries: [],
+      sleep: async () => undefined,
+    })
+    expect(listed?.proven).toBe(false)
+    expect(listed?.jobs).toHaveLength(0)
+    expect(listed?.note).toMatch(/429/)
   })
 
   it("does not search where robots.txt disallows it", async () => {

@@ -153,7 +153,15 @@ function pinAgent(address: string): Agent {
   })
 }
 
-async function readCappedBytes(response: Response, maxBytes: number): Promise<Uint8Array> {
+/**
+ * The body, up to maxBytes. Past the cap a page is refused, or, with `cut`, kept cut at the cap: an
+ * error page only says why the request failed, and its status must reach the caller.
+ */
+async function readCappedBytes(
+  response: Response,
+  maxBytes: number,
+  cut = false
+): Promise<Uint8Array> {
   const reader = response.body?.getReader()
   if (!reader) return new Uint8Array()
   const chunks: Uint8Array[] = []
@@ -162,11 +170,14 @@ async function readCappedBytes(response: Response, maxBytes: number): Promise<Ui
     const { done, value } = await reader.read()
     if (done) break
     if (!value) continue
-    total += value.byteLength
-    if (total > maxBytes) {
+    if (total + value.byteLength > maxBytes) {
       await reader.cancel()
-      throw new UnsafeUrlError("Response exceeded the size cap")
+      if (!cut) throw new UnsafeUrlError("Response exceeded the size cap")
+      chunks.push(value.subarray(0, maxBytes - total))
+      total = maxBytes
+      break
     }
+    total += value.byteLength
     chunks.push(value)
   }
   const merged = new Uint8Array(total)
@@ -181,9 +192,10 @@ async function readCappedBytes(response: Response, maxBytes: number): Promise<Ui
 async function readCapped(
   response: Response,
   maxBytes: number,
-  encoding?: "utf8" | "base64"
+  encoding?: "utf8" | "base64",
+  cut = false
 ): Promise<string> {
-  const bytes = await readCappedBytes(response, maxBytes)
+  const bytes = await readCappedBytes(response, maxBytes, cut)
   if (encoding === "base64") return Buffer.from(bytes).toString("base64")
   return new TextDecoder("utf-8", { fatal: false }).decode(bytes)
 }
@@ -257,7 +269,12 @@ export function createSafeFetch(config: SafeFetchConfig): SafeFetch {
                 ? retryAfter * 1000
                 : 400 * 2 ** attempt
             if (attempt === MAX_RETRIES) {
-              const body = await readCapped(response, Math.min(maxBytes, 20_000), options?.encoding)
+              const body = await readCapped(
+                response,
+                Math.min(maxBytes, 20_000),
+                options?.encoding,
+                true
+              )
               return {
                 url: url.toString(),
                 status: response.status,

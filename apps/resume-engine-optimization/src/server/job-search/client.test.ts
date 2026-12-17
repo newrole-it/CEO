@@ -11,6 +11,7 @@ const filters: SearchFilters = {
   skills: [],
   excluded: [],
   places: [],
+  country: null,
   relocation: false,
   workMode: "any",
   minPay: { amount: null, currency: null, period: "month", contract: null },
@@ -116,6 +117,44 @@ describe("createLabClient", () => {
     expect(out).toEqual(run)
     expect(f.calls[0].url).toBe(`http://lab.test:43124/api/search/r%201?requester=${requester}`)
     expect(f.calls[0].init.method ?? "GET").toBe("GET")
+  })
+
+  describe("browse", () => {
+    const reply = {
+      country: "PL",
+      expansion: "example",
+      total: 1,
+      matches: [{ ...match, id: "o1", remoteRegions: ["EU"] }],
+    }
+
+    test("browse posts filters and locale only", async () => {
+      const f = fake(() => json(reply))
+      await createLabClient(config, f.impl).browse("pl", filters)
+      const call = f.calls[0]
+      expect(call.url).toBe("http://lab.test:43124/api/browse")
+      expect(call.init.method).toBe("POST")
+      expect(new Headers(call.init.headers).get("authorization")).toBe("Bearer tok")
+      const body = JSON.parse(String(call.init.body))
+      expect(Object.keys(body).sort()).toEqual(["filters", "locale"])
+      expect(body).toEqual({ locale: "pl", filters })
+      expect(call.init.signal).toBeInstanceOf(AbortSignal)
+    })
+
+    test("browse parses the reply", async () => {
+      const out = await createLabClient(config, fake(() => json(reply)).impl).browse("en", filters)
+      expect(out).toEqual(reply)
+    })
+
+    test("browse rejects a javascript: url", async () => {
+      const bad = { ...reply, matches: [{ ...reply.matches[0], url: "javascript:alert(1)" }] }
+      const c = createLabClient(config, fake(() => json(bad)).impl)
+      expect(await codeOf(c.browse("pl", filters))).toBe("lab-bad-reply")
+    })
+
+    test("401 is lab-auth", async () => {
+      const c = createLabClient(config, fake(() => json({}, 401)).impl)
+      expect(await codeOf(c.browse("pl", filters))).toBe("lab-auth")
+    })
   })
 
   test("a match whose url is not an http(s) URL of at most 2048 characters is lab-bad-reply", async () => {

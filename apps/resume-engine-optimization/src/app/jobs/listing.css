@@ -1,0 +1,146 @@
+/* "Znajdź pracę" as a listing (/jobs, ListingScreen): the filters beside the list on a wide
+   screen, above it on a phone (where they fold away). Rows build on .card, .offer-list and
+   .offer-item__meta (styles/offers.css) and on the fit, pay and detail styles in jobs.css. */
+
+.listing-page {
+  width: 100%;
+  max-width: 1280px;
+  margin: 0 auto;
+}
+
+.listing {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 24px;
+  align-items: start;
+}
+@media (min-width: 960px) {
+  .listing {
+    grid-template-columns: 300px minmax(0, 1fr);
+  }
+  .listing-filters {
+    position: sticky;
+    top: 16px;
+    max-height: calc(100vh - 32px);
+    overflow: auto;
+  }
+  .listing-filters__toggle {
+    display: none;
+  }
+}
+@media (max-width: 959px) {
+  .listing-filters__fields[data-collapsed] {
+    display: none;
+  }
+}
+
+.listing-filters {
+  display: grid;
+  gap: 14px;
+}
+.listing-filters__group {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+.listing-filters__pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 10px;
+}
+
+.listing__list {
+  min-width: 0;
+}
+.listing__rows {
+  transition: opacity var(--t-fast);
+}
+/* the previous list while the next one comes */
+.listing__rows--stale {
+  opacity: 0.5;
+}
+.listing__prompt {
+  padding: 16px 0;
+  font-size: 15px;
+}
+.listing__group {
+  display: grid;
+  gap: 2px;
+  padding: 14px 4px 2px;
+}
+
+.listing-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px 16px;
+  align-items: start;
+  padding: 14px 18px;
+  cursor: pointer;
+  transition: background var(--t-fast);
+}
+.listing-row:hover,
+.listing-row[data-open] {
+  background: var(--surface-2);
+}
+.listing-row__main {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.listing-row__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  min-width: 0;
+}
+.listing-row__title {
+  font-size: 15px;
+  min-width: 0;
+}
+.listing-row__title > span:first-child {
+  max-width: 100%;
+  white-space: normal;
+}
+.listing-row__company {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text);
+}
+.listing-row__fit {
+  display: grid;
+  gap: 2px;
+  font-size: 13px;
+}
+.listing-row__fit .jobs-fit__text {
+  max-width: 100%;
+}
+.listing-row__side {
+  display: grid;
+  justify-items: end;
+  gap: 8px;
+}
+.listing-row__detail {
+  grid-column: 1 / -1;
+  border-top: 1px solid var(--border);
+  padding-top: 8px;
+  cursor: auto;
+}
+.listing-row__detail[hidden] {
+  display: none;
+}
+@media (max-width: 640px) {
+  .listing-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .listing-row__side {
+    justify-items: start;
+  }
+  .listing-row__side .jobs-actions {
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    white-space: normal;
+  }
+}

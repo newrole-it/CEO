@@ -212,7 +212,7 @@ Things to ask:
 |---|---|
 | Profile | `profile_get`, `profile_import` |
 | Offers | `offers_list`, `offer_add`, `offer_get`, `offer_evaluate`, `company_brief` |
-| CV and answers | `cv_list`, `cv_get`, `cv_update`, `cv_export_pdf`, `answers_search`, `answer_save`, `answer_draft` |
+| CV and answers | `cv_list`, `cv_get`, `cv_update`, `cv_consent_copy`, `cv_export_pdf`, `answers_search`, `answer_save`, `answer_draft` |
 | Interviews | `interview_prep`, `stories_list`, `story_save` |
 | Applications | `applications_list`, `application_get`, `application_add`, `application_update`, `applications_export`, `applications_stats`, `applications_patterns`, `sheet_status`, `sheet_sync`, `gmail_status` |
 | Prompts | `onboard` (set up your profile), `apply` (one application end to end), `pipeline` (review your applications and the sheet) |

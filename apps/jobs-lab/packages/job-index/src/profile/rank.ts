@@ -107,6 +107,35 @@ function jobSeniority(title: string, known: string | null): Seniority | null {
   return detectSeniority(fold(title))
 }
 
+/**
+ * How many levels (SENIORITY_RANK) lie between the profile's level and the job's, the job's read as
+ * rankAgainstProfile reads it (its stored level, else its title). Null when either is unknown.
+ */
+export function seniorityGap(
+  profileSeniority: string | null,
+  title: string,
+  known: string | null
+): number | null {
+  if (!profileSeniority || !(profileSeniority in SENIORITY_RANK)) return null
+  const job = jobSeniority(title, known)
+  if (!job) return null
+  return Math.abs(SENIORITY_RANK[job] - SENIORITY_RANK[profileSeniority as Seniority])
+}
+
+/**
+ * The offer states pay and even its top is below the profile's floor, both in monthly PLN as
+ * rankAgainstProfile converts them. False without a floor or without stated pay.
+ */
+export function payBelowFloor(
+  fit: Pick<ProfileFit, "monthlyMin" | "monthlyMax">,
+  signals: ProfileSignals,
+  config: MatchingConfig
+): boolean {
+  const { floor } = profileMonthlyPln(signals, config)
+  const top = fit.monthlyMax ?? fit.monthlyMin
+  return floor != null && top != null && top < floor
+}
+
 function seniorityDelta(
   profileSeniority: string | null,
   job: Seniority | null

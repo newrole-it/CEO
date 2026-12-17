@@ -99,7 +99,9 @@ function fromCatalog(companies: RawCompany[]): SeedBoard[] {
       boardId,
       companyName: company.name,
       careersUrl: company.board_url,
-      apiUrl: company.api_url,
+      // The Polish pack writes Workday's search with its method ("POST https://…"); the URL is what
+      // the source policy checks.
+      apiUrl: company.api_url.replace(/^[A-Z]+\s+(?=https?:)/, ""),
       openJobsAtCheck: company.open_jobs_count_at_check ?? 0,
       plLocatedJobs: company.pl_located_jobs_at_check ?? 0,
       identityConfirmed: company.identity_confirmed !== false,

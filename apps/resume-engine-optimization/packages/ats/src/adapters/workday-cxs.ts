@@ -10,11 +10,19 @@
  * So a tenant under 2,000 is read page by page, and a larger one is split by its facets (country
  * first, then area of work or city) until every slice fits. A country slice also says where its
  * postings are, so a posting listed as "2 Locations" gets its countries without a detail request.
+ *
+ * Measured 2026-12-10 on simcorp.wd3 (227 postings) with NewRoleBot: Workday's Cloudflare answers
+ * 429 with a "Security Check" page after about nine searches in a minute (the 9th at 1 s apart, the
+ * 11th at 5 s apart) and lets the tenant through again about 60 s after the first 429; intive.wd3
+ * answered 200 meanwhile, so the limit is the tenant's. A read waits that minute out, keeps the
+ * host at one request per 7 s from then on, and gives up after a few such waits. The countries a
+ * person searches in are read first, so a read cut short still has their offers.
  */
 import { envCount } from "../env"
 import type { RobotsRules } from "@newrole/offers/robots"
 import { robotsAllows } from "@newrole/offers/robots"
-import type { HttpClient } from "../host"
+import { atsHost, noteHostInterval, type HttpClient, type HttpResponse } from "../host"
+import { toCountryCode } from "../countries"
 import { UnsafeUrlError } from "@newrole/offers/url-safety"
 import type { ListedJob } from "../schemas"
 import { buildListedJob } from "./parse"
@@ -122,6 +130,28 @@ export function hasMorePlaces(locationsText: string | undefined): boolean {
 }
 
 class RequestCapReached extends Error {}
+class Throttled extends Error {}
+
+/** How long a read waits after a 429: the tenant answered again 61 s after the first one. */
+export const THROTTLE_WAIT_MS = 65_000
+/**
+ * The pace a tenant keeps after its first 429, doubled on each one after (7, 14, 28, 56 s): at one
+ * request per 7 s SimCorp still answered 429 six times in 21 requests (2026-12-10).
+ */
+export const THROTTLED_INTERVAL_MS = 7_000
+const THROTTLED_INTERVAL_MAX_MS = 60_000
+/** 429s one read waits out before it stops and keeps what it has. */
+export const MAX_THROTTLE_WAITS = 5
+
+export type CxsOptions = {
+  /** ISO codes read first, as their own country slices. Default: the ATS host's firstCountries. */
+  firstCountries?: string[]
+  sleep?: (ms: number) => Promise<void>
+}
+
+function pause(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
 
 type Collected = { posting: CxsPosting; countries: Set<string>; places?: string[] }
 
@@ -139,28 +169,56 @@ export async function listWorkdayCxs(
   target: CxsTarget,
   http: HttpClient,
   rules: RobotsRules,
-  now = new Date()
+  now = new Date(),
+  options: CxsOptions = {}
 ): Promise<BoardList | null> {
   const path = `/wday/cxs/${target.tenant}/${target.site}/jobs`
   if (!http.post || !robotsAllows(rules, path)) return null
+  const post = http.post
   const endpoint = `https://${target.host}${path}`
   const cap = requestCap()
+  const sleep = options.sleep ?? pause
+  const wanted = new Set(
+    (options.firstCountries ?? atsHost().firstCountries()).map((code) => code.toUpperCase())
+  )
   let requests = 0
+  let throttleWaits = 0
+  let throttled = false
+
+  /** One request; a 429 is waited out and the request sent again, up to MAX_THROTTLE_WAITS a read. */
+  async function polite(send: () => Promise<HttpResponse>): Promise<HttpResponse> {
+    while (true) {
+      if (requests >= cap) throw new RequestCapReached()
+      requests += 1
+      const response = await send()
+      if (response.status !== 429) return response
+      if (throttleWaits >= MAX_THROTTLE_WAITS) {
+        throttled = true
+        throw new Throttled()
+      }
+      noteHostInterval(
+        target.host,
+        Math.min(THROTTLED_INTERVAL_MAX_MS, THROTTLED_INTERVAL_MS * 2 ** throttleWaits)
+      )
+      throttleWaits += 1
+      await sleep(THROTTLE_WAIT_MS)
+    }
+  }
 
   async function search(
     appliedFacets: Record<string, string[]>,
     offset: number
   ): Promise<SearchPage | null> {
-    if (requests >= cap) throw new RequestCapReached()
-    requests += 1
-    const response = await http.post(
-      endpoint,
-      JSON.stringify({ limit: CXS_PAGE_SIZE, offset, appliedFacets, searchText: "" }),
-      {
-        accept: "application/json",
-        maxBytes: 2_000_000,
-        headers: { "Content-Type": "application/json" },
-      }
+    const response = await polite(() =>
+      post(
+        endpoint,
+        JSON.stringify({ limit: CXS_PAGE_SIZE, offset, appliedFacets, searchText: "" }),
+        {
+          accept: "application/json",
+          maxBytes: 2_000_000,
+          headers: { "Content-Type": "application/json" },
+        }
+      )
     )
     if (response.status >= 400) return null
     try {
@@ -172,11 +230,11 @@ export async function listWorkdayCxs(
 
   /** One posting's own page in the search: every place it names, and its hiring organisation. */
   async function detail(externalPath: string): Promise<PostingDetail | null> {
-    if (requests >= cap) throw new RequestCapReached()
-    requests += 1
-    const response = await http.get(
-      `https://${target.host}/wday/cxs/${target.tenant}/${target.site}${externalPath}`,
-      { accept: "application/json", maxBytes: 1_000_000 }
+    const response = await polite(() =>
+      http.get(`https://${target.host}/wday/cxs/${target.tenant}/${target.site}${externalPath}`, {
+        accept: "application/json",
+        maxBytes: 1_000_000,
+      })
     )
     if (response.status >= 400) return null
     try {
@@ -237,7 +295,9 @@ export async function listWorkdayCxs(
       complete = false
       return sweep(appliedFacets, first, count, country)
     }
-    for (const value of split.values) {
+    const values =
+      split.parameter === "locationCountry" ? firstCountriesFirst(split.values) : split.values
+    for (const value of values) {
       if (!value.id || !value.count) continue
       const facets = { ...appliedFacets, [split.parameter]: [value.id] }
       const page = await search(facets, 0)
@@ -251,11 +311,28 @@ export async function listWorkdayCxs(
     }
   }
 
+  function isWanted(value: FacetValue): boolean {
+    const code = toCountryCode(value.descriptor)
+    return Boolean(code && wanted.has(code))
+  }
+
+  function firstCountriesFirst(values: FacetValue[]): FacetValue[] {
+    return [...values.filter(isWanted), ...values.filter((value) => !isWanted(value))]
+  }
+
   let first: SearchPage | null
   try {
     first = await search({}, 0)
   } catch (error) {
     if (error instanceof UnsafeUrlError) return null
+    if (error instanceof Throttled) {
+      return {
+        jobs: [],
+        proven: false,
+        companyName: target.companyName,
+        note: `Workday search answered 429 (rate limit) ${throttleWaits + 1} times. Read again later.`,
+      }
+    }
     throw error
   }
   if (!first) return null
@@ -275,6 +352,22 @@ export async function listWorkdayCxs(
       // Postings without a country in the facet: the unfiltered pages, as far as the cap allows.
       await sweep({}, first, CXS_RESULT_CAP)
     } else {
+      // The wanted countries first, each as its own slice: a read the tenant cuts short (429)
+      // still has them. One page is the whole tenant already.
+      const sliced = new Set<string>()
+      if (total > CXS_PAGE_SIZE) {
+        for (const value of countries.filter(isWanted)) {
+          if (!value.id || !value.count) continue
+          const applied = { locationCountry: [value.id] }
+          const page = await search(applied, 0)
+          if (!page) {
+            complete = false
+            continue
+          }
+          await sweep(applied, page, value.count, value.descriptor)
+          sliced.add(value.id)
+        }
+      }
       await sweep({}, first, total)
       // A posting listed with more places than its text names ("2 Locations") gets them from its
       // own page, or, when that would cost more, from the country slices (a page per 20 postings).
@@ -305,7 +398,7 @@ export async function listWorkdayCxs(
         }
       } else if (needing.length) {
         for (const value of countries) {
-          if (!value.id || !value.count) continue
+          if (!value.id || !value.count || sliced.has(value.id)) continue
           const applied = { locationCountry: [value.id] }
           const page = await search(applied, 0)
           if (!page) {
@@ -317,15 +410,23 @@ export async function listWorkdayCxs(
       }
     }
   } catch (error) {
-    if (!(error instanceof RequestCapReached) && !(error instanceof UnsafeUrlError)) throw error
+    if (
+      !(error instanceof RequestCapReached) &&
+      !(error instanceof UnsafeUrlError) &&
+      !(error instanceof Throttled)
+    ) {
+      throw error
+    }
     complete = false
   }
 
   const companyName = target.companyName
   const firstPath = [...collected.keys()][0]
-  const publishedName = firstPath
-    ? cleanOrganisation((await detail(firstPath).catch(() => null))?.hiringOrganization?.name)
-    : undefined
+  // After the tenant stopped answering, one more request would only wait for nothing.
+  const publishedName =
+    firstPath && !throttled
+      ? cleanOrganisation((await detail(firstPath).catch(() => null))?.hiringOrganization?.name)
+      : undefined
   const jobs: ListedJob[] = []
   for (const { posting, countries, places } of collected.values()) {
     const listed = buildListedJob({
@@ -354,7 +455,9 @@ export async function listWorkdayCxs(
     listedCount: Math.max(realTotal, seen),
     complete: complete && reached,
     note: `Workday search: ${seen} of ${realTotal} postings in ${slices} slices, ${requests} requests.${
-      complete ? "" : " Not the whole inventory this read."
-    }`.slice(0, 500),
+      throttleWaits
+        ? ` Answered 429 (rate limit) ${throttleWaits + (throttled ? 1 : 0)} times.`
+        : ""
+    }${complete ? "" : " Not the whole inventory this read."}`.slice(0, 500),
   }
 }

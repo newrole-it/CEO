@@ -20,6 +20,7 @@ import {
 } from "../src/server/cv/service"
 import {
   checkGeneralCv,
+  consentCopyForJob,
   documentsForJob,
   generalLetterForJob,
   generateLetterForJob,
@@ -1785,6 +1786,104 @@ test("the consent clause of a CV for an offer can name the company, and keeps it
   })
   assert.equal(consentCompanyOf(again.content.consent), null)
   assert.equal(again.content.consent, again.language === "pl" ? own : defaultConsent("en"))
+})
+
+test("the general CV can go to an offer with only its consent clause changed, without a model", async () => {
+  const user = await makeUser()
+  const job = await makeJob()
+  const base = await general(user.id)
+  const before = await createApplication({
+    userId: user.id,
+    jobId: job.id,
+    source: "nowarola",
+    channel: "web",
+  })
+  assert.equal(before.application.cvDocumentId, null)
+
+  const copy = await consentCopyForJob({
+    userId: user.id,
+    jobId: job.id,
+    consentCompany: "  Acme Sp. z o.o. ",
+  })
+  const language = cvLocale((await getCv(user.id, base.id))?.language)
+  assert.equal(copy.language, language)
+  assert.equal(copy.content.consent, companyConsent(language, "Acme Sp. z o.o."))
+  assert.deepEqual({ ...copy.content, consent: base.content.consent }, base.content)
+  assert.equal(copy.notes.consentOnly, true)
+
+  const stored = await getCv(user.id, copy.id)
+  assert.equal(stored?.target?.jobId, job.id)
+  assert.equal(stored?.basedOnId, base.id)
+  assert.equal(stored?.content?.consent, copy.content.consent)
+  assert.deepEqual((await getCv(user.id, base.id))?.content, base.content, "the general CV stays")
+  assert.deepEqual(await documentsForJob(user.id, job.id), { cvId: copy.id, letterId: null })
+  const versions = await listVersions(user.id, copy.id)
+  assert.deepEqual(
+    versions.map((version) => [version.number, version.origin]),
+    [[1, "base"]]
+  )
+  const application = await db.application.findUnique({ where: { id: before.application.id } })
+  assert.equal(application?.cvDocumentId, copy.id)
+
+  // tailoring it later starts from the general CV and keeps the copy in the history
+  const tailored = await tailorCvForJob({
+    userId: user.id,
+    jobId: job.id,
+    llm: fakeLlm(tailorReply()),
+    consentCompany: "Acme Sp. z o.o.",
+  })
+  assert.equal(tailored.id, copy.id)
+  assert.equal(tailored.notes.consentOnly, undefined)
+  assert.equal(tailored.content.header.headline, "Platform Engineering Lead")
+  assert.ok((await listVersions(user.id, copy.id)).length > 1)
+})
+
+test("only an editable general CV can be copied with a new consent clause", async () => {
+  const user = await makeUser()
+  const job = await makeJob()
+  await assert.rejects(
+    consentCopyForJob({ userId: user.id, jobId: job.id, consentCompany: "Acme" }),
+    (error: unknown) => error instanceof CvError && error.code === "no-base"
+  )
+  const upload = await uploaded(user.id)
+  await assert.rejects(
+    consentCopyForJob({
+      userId: user.id,
+      jobId: job.id,
+      baseCvId: upload.id,
+      consentCompany: "Acme",
+    }),
+    (error: unknown) => error instanceof CvError && error.code === "no-content"
+  )
+  const base = await general(user.id)
+  // without a name the clause takes the offer's company
+  const blank = await consentCopyForJob({
+    userId: user.id,
+    jobId: job.id,
+    baseCvId: base.id,
+    consentCompany: "  ",
+  })
+  const company = (await db.job.findUnique({
+    where: { id: job.id },
+    select: { company: { select: { name: true } } },
+  }))!.company.name
+  assert.equal(consentCompanyOf(blank.content.consent), company)
+  const copy = await consentCopyForJob({
+    userId: user.id,
+    jobId: job.id,
+    baseCvId: base.id,
+    consentCompany: "Acme",
+  })
+  // a CV for an offer is not a general CV to copy from
+  await assert.rejects(
+    consentCopyForJob({
+      userId: user.id,
+      jobId: job.id,
+      baseCvId: copy.id,
+      consentCompany: "Acme",
+    }),
+    (error: unknown) => error instanceof CvError && error.code === "not-found"
+  )
 })
 
 test("saving a CV for an offer as general leaves the company's consent clause behind and lists the lines that name it", async () => {

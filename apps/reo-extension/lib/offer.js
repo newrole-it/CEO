@@ -12,7 +12,34 @@ const LINKEDIN_VIEW = /\/jobs\/view\/(?:[^/]*-)?(\d+)\/?$/
 /** Seen in LinkedIn's public offer page, 2026-10-31. The signed-in page has not been checked. */
 const LINKEDIN_ROLE = ".top-card-layout__title"
 const LINKEDIN_COMPANY = ".topcard__org-name-link"
+/**
+ * The offer's text on LinkedIn signed in: the first expandable text box, under the "Informacje o
+ * ofercie pracy" heading, holds the whole text (the "more" button only unclamps it). Seen in a
+ * saved search page with ?currentJobId= and the Polish interface, 2026-12; the /jobs/view/ page
+ * and other languages are not checked. Later boxes are about the company.
+ */
+const LINKEDIN_TEXT = "[data-testid='expandable-text-box']"
 const MAX_FACT = 300
+/** The most text sent for one offer: what the app accepts (confirmOfferInput) */
+const MAX_TEXT = 60_000
+const BLOCKS = new Set([
+  "P",
+  "DIV",
+  "LI",
+  "UL",
+  "OL",
+  "SECTION",
+  "ARTICLE",
+  "TABLE",
+  "TR",
+  "H1",
+  "H2",
+  "H3",
+  "H4",
+  "H5",
+  "H6",
+])
+const SKIPPED = new Set(["SCRIPT", "STYLE", "BUTTON", "NOSCRIPT", "TEMPLATE", "SVG"])
 
 /** The offer a LinkedIn address shows: /jobs/view/…-123, or ?currentJobId=123 on any job list. */
 export function linkedInJobId(href) {
@@ -45,6 +72,43 @@ function shownOnPage(doc, title) {
   })
 }
 
+/** The text of an element as a person reads it: one line per paragraph and list item. */
+export function blockText(root) {
+  const parts = []
+  const walk = (node) => {
+    if (node.nodeType === 3) {
+      parts.push(node.nodeValue)
+      return
+    }
+    if (node.nodeType !== 1) return
+    const tag = node.tagName.toUpperCase()
+    if (SKIPPED.has(tag)) return
+    if (tag === "BR") {
+      parts.push("\n")
+      return
+    }
+    const block = BLOCKS.has(tag)
+    if (block) parts.push("\n")
+    if (tag === "LI") parts.push("- ")
+    for (const child of node.childNodes) walk(child)
+    if (block) parts.push("\n")
+  }
+  walk(root)
+  return parts
+    .join("")
+    .replace(/[ \t\u00a0]+/g, " ")
+    .replace(/ *\n */g, "\n")
+    .replace(/\n{2,}/g, "\n")
+    .trim()
+}
+
+/** HTML from a JobPosting's description, as text; parsed in an inert document, never run. */
+function htmlText(html) {
+  if (typeof html !== "string" || !html.trim()) return ""
+  const parsed = new DOMParser().parseFromString(html, "text/html")
+  return blockText(parsed.body)
+}
+
 /** Company and role from schema.org JobPosting: justjoin.it, No Fluff Jobs, many career pages. */
 export function jobPosting(doc) {
   for (const script of doc.querySelectorAll("script[type='application/ld+json']")) {
@@ -58,7 +122,8 @@ export function jobPosting(doc) {
       const organization = posting.hiringOrganization
       const company = clean(typeof organization === "string" ? organization : organization?.name)
       const title = clean(posting.title)
-      if (company && title && shownOnPage(doc, title)) return { company, title }
+      if (company && title && shownOnPage(doc, title))
+        return { company, title, description: posting.description }
     }
   }
   return null
@@ -101,6 +166,25 @@ export function readOffer(doc, href) {
     url: href,
     pageTitle: clean(doc.title).slice(0, MAX_FACT),
     ...(site ? { siteName: site.slice(0, MAX_FACT) } : {}),
+  }
+}
+
+/**
+ * The offer as the person sees it, for "Dopasuj CV" only: read when they click, never while they
+ * browse. Company and role as readOffer finds them, and the offer's text: the JobPosting's
+ * description, else LinkedIn's text box. Null when the page shows no offer.
+ */
+export function screenOffer(doc, href) {
+  const offer = readOffer(doc, href)
+  if (!offer) return null
+  const onLinkedIn = LINKEDIN_HOST.test(new URL(href).hostname)
+  const posting = jobPosting(doc)
+  const box = onLinkedIn ? doc.querySelector(LINKEDIN_TEXT) : null
+  const text = (htmlText(posting?.description) || (box ? blockText(box) : "")).slice(0, MAX_TEXT)
+  return {
+    ...(offer.company ? { company: offer.company } : {}),
+    ...(offer.title ? { title: offer.title } : {}),
+    ...(text ? { text } : {}),
   }
 }
 

@@ -35,6 +35,8 @@ What the providers' docs said on 2 November 2026 (as recorded in newrole.it's co
 
 ## The outside board catalog
 
+The worker runs the catalog by itself: when the catalog does not hold freehire's list or Common Crawl's boards yet, it imports them (once each, `CATALOG_IMPORT=off` stops that), and it checks every due board in parallel lanes beside its other work, candidates and the daily re-read of verified boards alike (`runCatalog` in `src/catalog/run.ts`). The commands below do the same steps by hand.
+
 `npm run catalog -w @newrole/jobs-lab -- import` reads freehire's MIT-licensed board list (company, ATS platform, board id; [sources/freehire-boards-NOTICE.md](../packages/job-index/sources/freehire-boards-NOTICE.md)) as candidates, Workday included. `npm run catalog -w @newrole/jobs-lab -- discover [--crawl CC-MAIN-2026-43]` adds the boards found in Common Crawl's URL index ([sources/commoncrawl-NOTICE.md](../packages/job-index/sources/commoncrawl-NOTICE.md)): it reads only archived addresses, from the index files on data.commoncrawl.org, a block at a time. Nothing is crawled at either step. `npm run catalog -w @newrole/jobs-lab -- check` then reads each candidate's board on its own platform and keeps it only when:
 
 - the board exists and lists jobs;
@@ -66,3 +68,4 @@ A board that passes is stored through the same gate as every other board and is 
 | `MATCH_RELOCATION_OK`                    | no       | `false` turns relocation off in the neutral profile. Default on                                                                                                                                                                            |
 | `HARVEST`                                | no       | `off` stops the worker from checking the harvest branches a cloud agent pushes. Default on                                                                                                                                                 |
 | `HARVEST_REMOTE`                         | no       | The git remote the worker checks for harvest branches. Default `origin`                                                                                                                                                                    |
+| `CATALOG_IMPORT`                         | no       | `off` stops the worker from importing freehire's list and Common Crawl's boards by itself. Checks of boards already in the catalog go on. Default on                                                                                       |

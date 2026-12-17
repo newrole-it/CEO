@@ -3,11 +3,13 @@
  * the corner of the page with the status and the next step. On a page that reads as an offer, or
  * an offer the person keeps, the same panel has "Dopasuj CV": the app adds the offer and tailors
  * a CV for it, the panel shows the steps and then the match in short with the way to the editor.
+ * The button next to it ("general CV with the clause") asks no model: the default CV with only
+ * its GDPR clause naming the company.
  * The form panel (content.js) keeps the bottom corner; this one sits at the top, so both fit on
  * one page.
  */
 import { errorKey, localeOf, translator } from "./copy.js"
-import { offerKey, readOffer, statusText } from "./offer.js"
+import { offerKey, readOffer, screenOffer, statusText } from "./offer.js"
 import { formatDate } from "./i18n.js"
 import { element, send, session } from "./page.js"
 
@@ -89,6 +91,7 @@ export function startOffer(options = {}) {
       text-align: center; font-weight: 650; background: ${PURPLE}; color: #fff;
     }
     .btn:focus-visible { outline: 2px solid ${PURPLE}; outline-offset: 2px; }
+    .btn.alt { background: transparent; color: ${PURPLE}; box-shadow: inset 0 0 0 1px ${PURPLE}; }
     .steps { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
     .step { display: flex; gap: 8px; color: #55556a; }
     .step[data-state="running"] { color: inherit; font-weight: 650; }
@@ -100,6 +103,7 @@ export function startOffer(options = {}) {
       .panel { background: #15161d; color: #f2f2f7; border-color: #2a2b36; }
       .x, .msg, .brand { color: #a7a7b8; }
       .link { color: #a99bff; }
+      .btn.alt { color: #a99bff; box-shadow: inset 0 0 0 1px #a99bff; }
       .others, .fit.after { border-color: #2a2b36; }
       .step { color: #a7a7b8; }
       .err, .step[data-state="failed"] { color: #ffb4ac; }
@@ -237,7 +241,8 @@ export function startOffer(options = {}) {
   function summaryBlock(cv) {
     const nodes = []
     const summary = cv.summary
-    if (!summary) nodes.push(element("div", "msg", t("fit.noMatch")))
+    if (cv.consentOnly) nodes.push(element("div", "msg", t("fit.consentOnly")))
+    else if (!summary) nodes.push(element("div", "msg", t("fit.noMatch")))
     else {
       if (summary.score == null) nodes.push(element("div", "msg", t("fit.noScore")))
       else {
@@ -276,7 +281,14 @@ export function startOffer(options = {}) {
     const block = element("div", after ? "fit after" : "fit")
     const named = fit.offer ?? state.offer
     const head = element("div", "row")
-    if (fit.cv) head.append(element("span", "chip success", t("fit.stage.cv")))
+    if (fit.cv)
+      head.append(
+        element(
+          "span",
+          "chip success",
+          t(fit.cv.consentOnly ? "fit.stage.consent" : "fit.stage.cv")
+        )
+      )
     else if (fit.offer) head.append(element("span", "chip progress", t("fit.stage.saved")))
     if (named?.company && named.title) head.append(element("span", "name", t("fit.offer", named)))
     block.append(head)
@@ -297,8 +309,12 @@ export function startOffer(options = {}) {
     }
     const start = element("button", "btn", t(failed ? "fit.retry" : "fit.tailor"))
     start.type = "button"
-    start.addEventListener("click", () => void startTailor())
-    block.append(start)
+    start.addEventListener("click", () => void startTailor("tailor"))
+    const consent = element("button", "btn alt", t("fit.consent"))
+    consent.type = "button"
+    consent.title = t("fit.consent.hint")
+    consent.addEventListener("click", () => void startTailor("consent"))
+    block.append(start, consent, element("div", "msg", t("fit.consent.hint")))
     if (fit.offer) block.append(appLink(fit.offer.path, t("fit.openOffer"), "link"))
     return block
   }
@@ -324,13 +340,16 @@ export function startOffer(options = {}) {
     followRun()
   }
 
-  async function startTailor() {
+  /** `mode` "tailor" runs the model; "consent" copies the general CV with only its clause changed */
+  async function startTailor(mode) {
     const asked = state.asked
     if (!state.offer || state.starting) return
     state.starting = true
     state.fitNote = null
     render()
-    const result = await send("tailorOffer", { url: state.offer.url, locale })
+    // what the person has on screen goes with the click, so a page the app may not read works
+    const page = screenOffer(document, location.href)
+    const result = await send("tailorOffer", { url: state.offer.url, locale, mode, page })
     if (state.asked !== asked) return
     state.starting = false
     const data = result.ok ? result.data : null
@@ -344,6 +363,9 @@ export function startOffer(options = {}) {
       }
     } else if (data.kind === "invalid" || data.kind === "limited") {
       state.fitNote = { text: t(`fit.${data.kind}`) }
+    } else if (data.kind === "failed") {
+      state.fitJobId = data.jobId
+      state.fitNote = { text: t(errorKey(data.error)) }
     } else {
       state.fitJobId = data.jobId
       await refreshFit()
@@ -460,6 +482,11 @@ export function startOffer(options = {}) {
       // The popup started "Dopasuj CV" for this tab: the panel follows the same run.
       if (message.jobId) state.fitJobId = message.jobId
       void refreshFit()
+      return false
+    }
+    if (message?.type === "nr:screen") {
+      // The popup's "Dopasuj CV": the offer as the person sees it on this tab.
+      sendResponse(screenOffer(document, location.href))
       return false
     }
     if (message?.type !== "nr:offer") return false

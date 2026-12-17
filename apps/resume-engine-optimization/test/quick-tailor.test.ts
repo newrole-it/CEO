@@ -206,3 +206,174 @@ test("another person's offer and CV stay theirs", async () => {
     run: null,
   })
 })
+
+test("the general CV with only its clause changed is written at once, without a model", async () => {
+  const user = await makeUser()
+  const job = await makeJob()
+  const failed = await startQuickTailor({
+    userId: user.id,
+    url: job.originalUrl,
+    locale: "pl",
+    mode: "consent",
+    llm: null,
+  })
+  assert.deepEqual(failed, { kind: "failed", jobId: job.id, error: "no-base" })
+
+  await createCv({ userId: user.id, from: "content", content: syntheticCv(2), title: "Główne" })
+  const start = await startQuickTailor({
+    userId: user.id,
+    url: job.originalUrl,
+    locale: "pl",
+    mode: "consent",
+    llm: null,
+  })
+  assert.deepEqual(start, { kind: "ready", jobId: job.id })
+  const fit = await offerFit(user.id, { url: job.originalUrl })
+  assert.equal(fit.run, null)
+  assert.equal(fit.cv?.consentOnly, true)
+  assert.equal(fit.cv?.summary, null)
+  const stored = await db.cvDocument.findFirst({
+    where: { userId: user.id, jobId: job.id, docType: "CV" },
+    select: { content: true },
+  })
+  const consent = (stored?.content as { consent?: string } | null)?.consent ?? ""
+  assert.ok(consent.includes(`Acme ${stamp}`), "the clause names the offer's company")
+
+  // a second click finds the CV and writes nothing
+  const again = await startQuickTailor({
+    userId: user.id,
+    url: job.originalUrl,
+    locale: "pl",
+    mode: "consent",
+    llm: null,
+  })
+  assert.deepEqual(again, { kind: "ready", jobId: job.id })
+})
+
+/** Long enough to count as the offer's text (MIN_SCREEN_TEXT in quick-tailor.ts). */
+const SCREEN_TEXT = [
+  "Informacje o ofercie pracy",
+  "Szukamy osoby, która zbuduje platformę danych dla zespołów produktowych.",
+  "- Wymagamy: Go, PostgreSQL, Kubernetes w produkcji.",
+  "- Mile widziane: doświadczenie z płatnościami i zespołami rozproszonymi.",
+  "Proces: rozmowa z HR, zadanie techniczne, rozmowa z zespołem.",
+].join("\n")
+
+/** No network in these tests: the index knows nothing and a board's page is never read. */
+function offline(boardReads: string[]) {
+  return {
+    findByUrl: async () => null,
+    ingest: async () => ({ status: "link-only" as const, message: "link only" }),
+    board: async (url: string) => {
+      boardReads.push(url)
+      return { ok: false as const, reason: "not in tests", linkOnly: false }
+    },
+  }
+}
+
+test("a LinkedIn offer the person has on screen becomes theirs with its text, not a draft", async () => {
+  const user = await makeUser()
+  await createCv({ userId: user.id, from: "content", content: syntheticCv(2), title: "Główne" })
+  counter += 1
+  const url = `https://www.linkedin.com/jobs/view/${Date.now()}${counter}/`
+  const boardReads: string[] = []
+
+  // without the page's text it stays a draft, as before
+  const draft = await startQuickTailor({
+    userId: user.id,
+    url,
+    locale: "pl",
+    mode: "consent",
+    llm: null,
+    read: offline(boardReads),
+  })
+  assert.equal(draft.kind, "draft")
+
+  const company = `Screen ${stamp}`
+  const start = await startQuickTailor({
+    userId: user.id,
+    url,
+    locale: "pl",
+    mode: "consent",
+    page: { company, title: "Platform Engineer", text: SCREEN_TEXT },
+    llm: null,
+    read: offline(boardReads),
+  })
+  assert.equal(start.kind, "ready")
+  const jobId = (start as { jobId: string }).jobId
+  assert.deepEqual(boardReads, [url], "only the first start, without the screen, read the page")
+
+  const job = await db.job.findUnique({
+    where: { id: jobId },
+    select: { title: true, descriptionText: true, company: { select: { name: true } } },
+  })
+  assert.equal(job?.company.name, company)
+  assert.equal(job?.title, "Platform Engineer")
+  assert.equal(job?.descriptionText ?? "", "", "the index keeps no text from LinkedIn")
+  const copy = await db.userOffer.findUnique({
+    where: { userId_jobId: { userId: user.id, jobId } },
+    select: { text: true, textOrigin: true },
+  })
+  assert.equal(copy?.text, SCREEN_TEXT)
+  assert.equal(copy?.textOrigin, "pasted")
+  const fit = await offerFit(user.id, { url, jobId })
+  assert.equal(fit.cv?.consentOnly, true)
+})
+
+test("the text on screen fills an offer the person keeps without one, and never replaces theirs", async () => {
+  const user = await makeUser()
+  const job = await makeJob()
+  await createCv({ userId: user.id, from: "content", content: syntheticCv(2), title: "Główne" })
+  await db.userOffer.create({ data: { userId: user.id, jobId: job.id } })
+  const find = async () =>
+    db.job.findUnique({
+      where: { id: job.id },
+      include: { company: true },
+    }) as never
+  const llm = heldLlm(tailorReply)
+  const start = await startQuickTailor({
+    userId: user.id,
+    url: job.originalUrl,
+    locale: "pl",
+    page: { text: SCREEN_TEXT },
+    llm,
+    read: { findByUrl: find },
+  })
+  assert.equal(start.kind, "started")
+  llm.release()
+  await quickTailorSettled(user.id, job.id)
+  const kept = await db.userOffer.findUnique({
+    where: { userId_jobId: { userId: user.id, jobId: job.id } },
+    select: { text: true },
+  })
+  assert.equal(kept?.text, SCREEN_TEXT)
+  const tailored = await db.cvDocument.findFirst({
+    where: { userId: user.id, jobId: job.id, docType: "CV" },
+    select: { tailorNotes: true },
+  })
+  assert.equal(
+    (tailored?.tailorNotes as { usedJobText?: boolean } | null)?.usedJobText,
+    true,
+    "the model read the text from the screen"
+  )
+
+  await db.userOffer.update({
+    where: { userId_jobId: { userId: user.id, jobId: job.id } },
+    data: { text: "Mój własny tekst tej oferty, poprawiony ręcznie." },
+  })
+  await db.cvDocument.deleteMany({ where: { userId: user.id, jobId: job.id } })
+  await startQuickTailor({
+    userId: user.id,
+    url: job.originalUrl,
+    locale: "pl",
+    mode: "consent",
+    page: { text: SCREEN_TEXT },
+    llm: null,
+    read: { findByUrl: find },
+  })
+  const after = await db.userOffer.findUnique({
+    where: { userId_jobId: { userId: user.id, jobId: job.id } },
+    select: { text: true },
+  })
+  assert.equal(after?.text, "Mój własny tekst tej oferty, poprawiony ręcznie.")
+})

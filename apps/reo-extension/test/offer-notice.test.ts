@@ -8,6 +8,7 @@ import {
   linkedInJobId,
   offerKey,
   readOffer,
+  screenOffer,
   statusLine,
 } from "../lib/offer.js"
 import { translator } from "../lib/copy.js"
@@ -231,6 +232,53 @@ describe("linkedInFacts", () => {
   it("reads nothing from a list's title", () => {
     setPage("Job search | LinkedIn", "")
     expect(linkedInFacts(document)).toBeNull()
+  })
+})
+
+describe("screenOffer", () => {
+  /** The shape of LinkedIn's signed-in offer, as saved from a search page in 2026-12 */
+  const linkedInBox = (paragraphs: string[]) =>
+    `<div><div><h2>Informacje o ofercie pracy</h2></div><div>
+       <span tabindex="-1" data-testid="expandable-text-box">${paragraphs
+         .map((text) => `<p>${text}</p>`)
+         .join("")}<ul><li>Go</li><li>PostgreSQL</li></ul><button>… więcej</button></span>
+     </div></div>
+     <div><h2>Informacje o firmie</h2><span data-testid="expandable-text-box">O firmie Acme.</span></div>`
+
+  it("takes the offer's text from LinkedIn's first text box, line by line", () => {
+    setPage(
+      "Staff Engineer | Acme | LinkedIn",
+      linkedInBox(["Budujemy platformę.", "Szukamy osoby &amp; zespołu."])
+    )
+    expect(screenOffer(document, "https://www.linkedin.com/jobs/search/?currentJobId=123")).toEqual(
+      {
+        company: "Acme",
+        title: "Staff Engineer",
+        text: "Budujemy platformę.\nSzukamy osoby & zespołu.\n- Go\n- PostgreSQL",
+      }
+    )
+  })
+
+  it("takes a JobPosting's description as text, without running it", () => {
+    setPage(
+      "Java Developer - Acme",
+      `<h1>Java Developer</h1><script type="application/ld+json">${JSON.stringify({
+        "@type": "JobPosting",
+        title: "Java Developer",
+        hiringOrganization: { name: "Acme" },
+        description: "<p>Pierwszy akapit.</p><img src=x onerror=alert(1)><ul><li>Java</li></ul>",
+      })}</script>`
+    )
+    expect(screenOffer(document, "https://justjoin.it/job-offer/acme-java")).toEqual({
+      company: "Acme",
+      title: "Java Developer",
+      text: "Pierwszy akapit.\n- Java",
+    })
+  })
+
+  it("says nothing on a page that shows no offer", () => {
+    setPage("Feed | LinkedIn", linkedInBox(["Post."]))
+    expect(screenOffer(document, "https://www.linkedin.com/feed/")).toBeNull()
   })
 })
 
@@ -659,6 +707,49 @@ describe('"Dopasuj CV" in the panel', () => {
     button()?.click()
     await flush()
     expect(shadow?.textContent).toContain("Nie mogę połączyć się z aplikacją")
+  })
+
+  it("sends the general CV with only its clause changed, no run to follow", async () => {
+    setPage("Java Developer - Acme", posting("Acme", "Java Developer"))
+    const seen: Message[] = []
+    const copied = { ...CV, summary: null, consentOnly: true }
+    await load(
+      fitting(
+        [
+          { offer: null, cv: null, run: null },
+          { offer: OFFER, cv: copied, run: null },
+        ],
+        seen,
+        { ok: true, data: { kind: "ready", jobId: "j1" } }
+      )
+    )
+    const consent = shadow?.querySelector("button.btn.alt") as HTMLButtonElement
+    expect(consent.textContent).toBe("CV ogólne z klauzulą")
+    expect(button()?.textContent).toBe("Dopasuj CV")
+    consent.click()
+    await flush()
+    const start = seen.find((message) => message.type === "tailorOffer")
+    expect(start).toMatchObject({ url: URL_HERE, locale: "pl", mode: "consent" })
+    // what the person has on screen goes with the click
+    expect(start?.page).toEqual({ company: "Acme", title: "Java Developer" })
+    const text = shadow?.textContent ?? ""
+    expect(text).toContain("CV ogólne z klauzulą gotowe")
+    expect(text).toContain("zmieniona tylko klauzula RODO")
+    expect(text).not.toContain("nie ma jeszcze oceny dopasowania")
+    expect(shadow?.querySelector("li.step")).toBeNull()
+  })
+
+  it("says why the general CV could not be sent", async () => {
+    setPage("Java Developer - Acme", posting("Acme", "Java Developer"))
+    await load(
+      fitting([{ offer: null, cv: null, run: null }], [], {
+        ok: true,
+        data: { kind: "failed", jobId: "j1", error: "no-content" },
+      })
+    )
+    ;(shadow?.querySelector("button.btn.alt") as HTMLButtonElement).click()
+    await flush()
+    expect(shadow?.textContent).toContain("Twoje CV nie ma treści do edycji")
   })
 
   it("keeps the applied notice above it", async () => {

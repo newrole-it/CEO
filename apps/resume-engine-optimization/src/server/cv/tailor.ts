@@ -436,8 +436,14 @@ async function storeGenerated(input: {
   content: CvContent
   notes: TailorNotes
   base?: { id: string | null; content: CvContent; language: CvLanguage } | null
+  /**
+   * "base" when `content` is the base CV itself, only its consent clause changed: it is stored
+   * as one version of that origin instead of the base and a generated version after it.
+   */
+  origin?: "generated" | "base"
 }): Promise<{ id: string; updatedAt: Date }> {
   const { userId, job, docType, language, content, notes, base } = input
+  const origin = input.origin ?? "generated"
   const write = () =>
     db.$transaction(async (tx): Promise<{ id: string; updatedAt: Date }> => {
       const existing = await tx.cvDocument.findUnique({
@@ -482,7 +488,7 @@ async function storeGenerated(input: {
         })
         id = created.id
         updatedAt = created.updatedAt
-        if (base) {
+        if (base && origin === "generated") {
           await appendVersion(tx, {
             documentId: id,
             content: base.content,
@@ -491,7 +497,7 @@ async function storeGenerated(input: {
           })
         }
       }
-      await appendVersion(tx, { documentId: id, content, language, origin: "generated" })
+      await appendVersion(tx, { documentId: id, content, language, origin })
       if (docType === "CV" && notes.match) {
         await appendRound(tx, {
           userId,
@@ -936,6 +942,57 @@ export async function nextMatchRound(input: {
     },
   })
   return { ...result, round: (last?.number ?? 0) + 1 }
+}
+
+/**
+ * "Wyślij CV ogólne, zmień tylko klauzulę": the chosen general CV, or the default one, as it is,
+ * with only its consent clause naming the company, stored as the CV for the offer. No model is
+ * asked. The general CV stays as it is and becomes the base of the CV for the offer, so tailoring
+ * it with the model later starts from there. A CV already written for the offer keeps its current
+ * state in the history. A general CV that is only an uploaded PDF has nothing to copy: "no-content".
+ */
+export async function consentCopyForJob(input: {
+  userId: number
+  jobId: string
+  baseCvId?: string
+  /** The company the clause names; the offer's company without it */
+  consentCompany?: string
+}): Promise<TailorResult> {
+  const { userId, jobId } = input
+  const job = await loadTailorJob(jobId, undefined, userId)
+  if (!job) throw new CvError("job-not-found", "This offer is not in the index.")
+  const general = input.baseCvId ? await getCv(userId, input.baseCvId) : await defaultCv(userId)
+  if (!general || general.docType !== "CV" || general.target)
+    throw new CvError(input.baseCvId ? "not-found" : "no-base", "There is no general CV to copy.")
+  if (!general.content) throw new CvError("no-content", "This CV has no editable content.")
+  const company = input.consentCompany?.trim() || job.company.trim()
+  if (!company) throw new CvError("invalid-content", "The consent clause needs a company.")
+  const language = general.language
+  const content: CvContent = { ...general.content, consent: companyConsent(language, company) }
+  const notes: TailorNotes = {
+    changes: [],
+    gaps: [],
+    unverified: [],
+    reverted: 0,
+    usedJobText: false,
+    consentOnly: true,
+  }
+  const { id, updatedAt } = await storeGenerated({
+    userId,
+    job,
+    docType: "CV",
+    language,
+    content,
+    notes,
+    base: { id: general.id, content: general.content, language },
+    origin: "base",
+  })
+  // an application made before this now shows the CV made for it
+  await db.application.updateMany({
+    where: { userId, jobId, cvDocumentId: null },
+    data: { cvDocumentId: id },
+  })
+  return { id, content, language, notes, updatedAt }
 }
 
 /** The match with the offer kept with a tailored CV, for the letter that goes with it. */

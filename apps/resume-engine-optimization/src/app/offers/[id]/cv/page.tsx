@@ -53,6 +53,8 @@ export default async function TailorPage({ params }: { params: Promise<{ id: str
             id: cv.id,
             title: cv.title,
             isDefault: cv.isDefault,
+            language: cv.language,
+            hasContent: cv.hasContent,
             hasLetter: Boolean(letters[index]),
           }))}
           hasLetter={Boolean(documents.letterId)}

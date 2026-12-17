@@ -17,6 +17,16 @@ const Body = z.object({
   url: z.string().trim().min(4).max(2000),
   /** The extension's interface language, for the notes the run writes for the person */
   locale: z.enum(["pl", "en"]),
+  /** "consent": the general CV with only its consent clause changed, no model; older extensions send none */
+  mode: z.enum(["tailor", "consent"]).default("tailor"),
+  /** What the person has on screen, read by the extension when they clicked */
+  page: z
+    .object({
+      company: z.string().max(300).optional(),
+      title: z.string().max(300).optional(),
+      text: z.string().max(60_000).optional(),
+    })
+    .optional(),
 })
 
 /**
@@ -35,14 +45,14 @@ export const GET = withToken(async (request, { userId }) => {
 /**
  * "Dopasuj CV" in the extension: the offer on the open tab is added to the person's and tailoring
  * starts for it (src/server/offers/quick-tailor.ts). Answers at once with a code; GET follows the
- * run.
+ * run. "CV ogólne z klauzulą" (`mode` "consent") answers when its CV is written.
  */
 export const POST = withToken(async (request, { userId }) => {
-  const { url, locale } = await readJson(request, Body)
+  const { url, locale, mode, page } = await readJson(request, Body)
   try {
     await assertOfferReadLimit(userId)
   } catch {
     return jsonResponse(request, { kind: "limited" })
   }
-  return jsonResponse(request, await startQuickTailor({ userId, url, locale }))
+  return jsonResponse(request, await startQuickTailor({ userId, url, locale, mode, page }))
 })

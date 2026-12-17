@@ -4,6 +4,12 @@ const { workspacePackages } = require("./scripts/workspace-packages.js")
 // .env lives in the repository root, next to every app (scripts/root-env.js).
 loadRootEnv()
 
+/** "Find work" is on: both JOB_SEARCH_URL and JOB_SEARCH_TOKEN set, as in jobSearchConfig(). */
+function jobSearchOn() {
+  const url = process.env.JOB_SEARCH_URL?.trim().replace(/\/+$/, "")
+  return Boolean(url && process.env.JOB_SEARCH_TOKEN?.trim())
+}
+
 // Same-origin frames stay allowed: the CV editor shows an uploaded PDF from /api/cv in an iframe.
 const securityHeaders = [
   {
@@ -41,7 +47,9 @@ const nextConfig = {
       { source: "/jobs/saved", destination: "/offers", permanent: false },
       { source: "/jobs/:id/cv", destination: "/offers/:id/cv", permanent: false },
       { source: "/jobs/:id", destination: "/offers/:id", permanent: false },
-      { source: "/jobs", destination: "/offers", permanent: false },
+      // /jobs itself is "Find work" when the jobs lab is on: redirects run before pages, so this
+      // one would hide it. The switch is jobSearchConfig's (src/server/job-search/client.ts).
+      ...(jobSearchOn() ? [] : [{ source: "/jobs", destination: "/offers", permanent: false }]),
     ]
   },
 }

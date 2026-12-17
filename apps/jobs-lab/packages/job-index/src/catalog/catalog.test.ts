@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest"
 import type { BoardList } from "@newrole/ats/adapters/types"
 import { candidatesFromYaml, parseBoardYaml, workdayBoardId } from "./freehire"
-import { nextCatalogCheck } from "./run"
+import {
+  catalogImportEnabled,
+  catalogImportsDue,
+  catalogLanes,
+  IMPORT_RETRY_MS,
+  nextCatalogCheck,
+} from "./run"
 import { slugCandidates } from "./guess"
 import {
   boardPageUrl,
@@ -9,6 +15,7 @@ import {
   looksLikeJunkName,
   nameFromTitle,
   preferredName,
+  reasonFromNote,
   workdayName,
 } from "./verify"
 
@@ -123,6 +130,48 @@ describe("board identity", () => {
   })
 })
 
+describe("automatic catalog", () => {
+  const now = Date.parse("2026-12-10T12:00:00Z")
+  const none = { freehire: false, commoncrawl: false }
+
+  it("imports both outside lists by itself when the catalog has neither", () => {
+    expect(catalogImportsDue({ imported: none, lastTried: {}, now, enabled: true })).toEqual([
+      "freehire",
+      "commoncrawl",
+    ])
+  })
+
+  it("imports a list once: what is already in the catalog is not fetched again", () => {
+    expect(
+      catalogImportsDue({
+        imported: { freehire: true, commoncrawl: true },
+        lastTried: {},
+        now,
+        enabled: true,
+      })
+    ).toEqual([])
+  })
+
+  it("tries a list that brought nothing again after six hours, not on every pass", () => {
+    const lastTried = { freehire: now - 60_000, commoncrawl: now - IMPORT_RETRY_MS - 1 }
+    expect(catalogImportsDue({ imported: none, lastTried, now, enabled: true })).toEqual([
+      "commoncrawl",
+    ])
+  })
+
+  it("imports nothing when CATALOG_IMPORT is off", () => {
+    expect(catalogImportsDue({ imported: none, lastTried: {}, now, enabled: false })).toEqual([])
+    expect(catalogImportEnabled({ CATALOG_IMPORT: "off" })).toBe(false)
+    expect(catalogImportEnabled({})).toBe(true)
+  })
+
+  it("checks shared API hosts in one lane and every Workday tenant in its own lanes", () => {
+    expect(catalogLanes("GREENHOUSE", 6)).toBe(1)
+    expect(catalogLanes("WORKDAY", 6)).toBe(6)
+    expect(catalogLanes("BAMBOOHR", 0)).toBe(1)
+  })
+})
+
 describe("catalog schedule", () => {
   const now = new Date("2026-11-03T10:00:00Z")
   it("reads a verified board daily and gives up on one that is not the company", () => {
@@ -131,5 +180,14 @@ describe("catalog schedule", () => {
       "2026-11-10T10:00:00.000Z"
     )
     expect(nextCatalogCheck(now, "rejected", "identity")).toBeNull()
+  })
+
+  it("reads a board that asked to slow down (429) again later, not never", () => {
+    const note = "Workday search answered 429 (rate limit) 6 times. Read again later."
+    expect(reasonFromNote(note)).toBe("error")
+    expect(nextCatalogCheck(now, "rejected", reasonFromNote(note))?.toISOString()).toBe(
+      "2026-11-03T16:00:00.000Z"
+    )
+    expect(reasonFromNote("Greenhouse acme was not found")).toBe("not_found")
   })
 })

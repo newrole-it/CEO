@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import type { SeedBoard } from "../config/seed-boards"
+import { loadSeedBoards, type SeedBoard } from "../config/seed-boards"
 import { careerListUsesCache, listCareerSite } from "@newrole/ats/adapters/career-site"
 import { parseJsonLdJobs } from "@newrole/ats/adapters/jsonld"
 import { UnsafeUrlError } from "@newrole/offers/url-safety"
@@ -131,6 +131,17 @@ describe("index schedule", () => {
     )
     expect(boardIsIndexable(board("https://jobs.sap.com/search"))).toBe(false)
     expect(boardIsIndexable(board("https://sii.pl/sitemap.xml"))).toBe(true)
+  })
+
+  it("indexes the seed list's Workday tenants, whose API is a POST", () => {
+    // seed-companies-pl.json writes them "POST https://…/wday/cxs/…/jobs"; read as a URL, that
+    // left every Workday seed board unread (2026-12-10).
+    const workday = loadSeedBoards().filter((seed) => seed.provider === "WORKDAY")
+    expect(workday.length).toBeGreaterThan(0)
+    for (const seed of workday) {
+      expect(seed.apiUrl).toMatch(/^https:\/\//)
+      expect(boardIsIndexable(seed)).toBe(true)
+    }
   })
 })
 

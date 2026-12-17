@@ -428,10 +428,16 @@ async function handle(message, sender) {
     }
     case "tailorOffer":
       // "Dopasuj CV" on the open offer: the app adds it and starts tailoring; offerFit follows it.
+      // `mode` "consent": the general CV with only its GDPR clause changed, written at once.
       if (!isWebUrl(message.url)) return { ok: false, error: "restricted" }
       return api("/api/ext/tailor", {
         method: "POST",
-        body: JSON.stringify({ url: message.url, locale: message.locale }),
+        body: JSON.stringify({
+          url: message.url,
+          locale: message.locale,
+          mode: message.mode,
+          ...(message.page ? { page: message.page } : {}),
+        }),
       })
     case "offerStatus": {
       const result = await api(statusPath(message.offer))

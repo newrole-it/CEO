@@ -6,13 +6,13 @@ import { parseTailorNotes, type TailorNotes } from "@newrole/cv-core/tailor"
 import { findJobByUrl } from "src/server/applications/service"
 import { postingUrlCandidates } from "src/server/autofill/job-extract"
 import { CvError, type CvLanguage } from "src/server/cv/service"
-import { tailorCvForJob } from "src/server/cv/tailor"
+import { consentCopyForJob, tailorCvForJob } from "src/server/cv/tailor"
 import { progressReporter, readProgress } from "src/server/cv/tailor-progress"
 import type { LlmClient } from "@newrole/llm/common"
 import type { ReadOfferDeps } from "src/server/applications/read-offer"
 import type { HttpClient } from "src/server/security/safe-fetch"
 import { toApplyPath } from "src/shared/applications"
-import { addOfferByLink, offerLink } from "./service"
+import { addOfferByLink, confirmOffer, keepOffer, offerLink } from "./service"
 
 /**
  * "Dopasuj CV" on the offer the person has open, from the Chrome extension: the offer is added to
@@ -24,6 +24,24 @@ import { addOfferByLink, offerLink } from "./service"
  */
 
 const TTL_MS = 15 * 60 * 1000
+/**
+ * Shorter text from the page is not taken as the offer's: a page that is still loading, or a
+ * section heading picked by mistake. A threshold of this app, not a rule of any site.
+ */
+const MIN_SCREEN_TEXT = 200
+const ON_SCREEN = "Read from the person's screen by the extension."
+
+/**
+ * What the extension read on the page the person has open, sent only when they click: the
+ * company, the role and the offer's text as shown to them (apps/reo-extension/lib/offer.js).
+ */
+export type ScreenOffer = { company?: string; title?: string; text?: string }
+
+/** The text the person had on screen, when there is enough of it to be the offer's. */
+function screenText(page: ScreenOffer | undefined): string | null {
+  const text = page?.text?.trim() ?? ""
+  return text.length >= MIN_SCREEN_TEXT ? text : null
+}
 /** Required requirements the person's data does not show, named in the panel */
 const MAX_GAPS = 3
 
@@ -73,8 +91,17 @@ export type FitSummary = {
 export type OfferFit = {
   /** Null when the person does not keep the offer at this address */
   offer: { jobId: string; company: string; title: string; path: string } | null
-  /** The CV written for it; `summary` is null when its match was never scored */
-  cv: { id: string; path: string; matchPath: string; summary: FitSummary | null } | null
+  /**
+   * The CV written for it; `summary` is null when its match was never scored. `consentOnly`: it is
+   * the general CV with only its consent clause naming the company, no model tailored it.
+   */
+  cv: {
+    id: string
+    path: string
+    matchPath: string
+    summary: FitSummary | null
+    consentOnly: boolean
+  } | null
   run: { state: "running" | "failed"; steps: StepUpdate[]; error: string | null } | null
 }
 
@@ -144,12 +171,16 @@ export async function offerFit(
   return {
     offer: { jobId: job.id, company: job.company, title: job.title, path: `/offers/${job.id}` },
     cv: cv
-      ? {
-          id: cv.id,
-          path: `/cv/${cv.id}`,
-          matchPath: `/offers/${job.id}/match`,
-          summary: fitSummary(parseTailorNotes(cv.tailorNotes)),
-        }
+      ? (() => {
+          const notes = parseTailorNotes(cv.tailorNotes)
+          return {
+            id: cv.id,
+            path: `/cv/${cv.id}`,
+            matchPath: `/offers/${job.id}/match`,
+            summary: fitSummary(notes),
+            consentOnly: Boolean(notes?.consentOnly),
+          }
+        })()
       : null,
     run: run
       ? {
@@ -167,39 +198,84 @@ export type QuickTailorStart =
   | { kind: "draft"; path: string; company: string | null; title: string | null }
   /** started: a run began. running: one was already going. ready: the offer has its CV. */
   | { kind: "started" | "running" | "ready"; jobId: string }
+  /** "consent" could not copy the general CV: a CvErrorCode, or "copy-failed" for anything else */
+  | { kind: "failed"; jobId: string; error: string }
 
 /**
  * Adds the offer behind the address and starts tailoring for it, unless a CV for it exists or a
- * run is going: a second click, or a second tab, never writes the CV twice. `llm`, `http` and
- * `read` are injectable for tests.
+ * run is going: a second click, or a second tab, never writes the CV twice. `mode` "consent"
+ * asks no model: the default CV is copied at once with its consent clause naming the offer's
+ * company (consentCopyForJob), and the answer is "ready". `llm`, `http` and `read` are
+ * injectable for tests.
+ *
+ * `page` is what the person has on screen. A page the app may not read itself (LinkedIn, a job
+ * board) becomes their offer from it instead of a draft, and its text goes into their own copy
+ * of the offer (UserOffer), never into the index. A copy they already have is not replaced.
  */
 export async function startQuickTailor(input: {
   userId: number
   url: string
   /** The language of the notes for the person: the extension's interface language */
   locale: CvLanguage
+  /** "consent" copies the general CV with only its clause changed; without it the model runs */
+  mode?: "tailor" | "consent"
+  page?: ScreenOffer
   llm?: LlmClient | null
   http?: HttpClient
   read?: ReadOfferDeps
 }): Promise<QuickTailorStart> {
   const { userId, locale } = input
-  const check = await addOfferByLink(userId, input.url, input.read)
+  const text = screenText(input.page)
+  // the person has the offer on screen: the app does not read the board's page again itself
+  const read: ReadOfferDeps | undefined = text
+    ? { ...input.read, board: async () => ({ ok: false, reason: ON_SCREEN, linkOnly: false }) }
+    : input.read
+  const check = await addOfferByLink(userId, input.url, read)
   if (check.kind === "invalid") return { kind: "invalid" }
+  let jobId: string
   if (check.kind === "draft") {
-    return {
-      kind: "draft",
-      path: toApplyPath(check.url),
-      company: check.facts?.company ?? null,
-      title: check.facts?.title ?? null,
+    const company = input.page?.company?.trim() || check.facts?.company?.trim() || ""
+    const title = input.page?.title?.trim() || check.facts?.title?.trim() || ""
+    const saved =
+      text && company && title
+        ? await confirmOffer(userId, {
+            url: check.url,
+            company: company.slice(0, 120),
+            title: title.slice(0, 200),
+            text,
+            textOrigin: "pasted",
+          })
+        : null
+    if (!saved || "error" in saved) {
+      return {
+        kind: "draft",
+        path: toApplyPath(check.url),
+        company: check.facts?.company ?? null,
+        title: check.facts?.title ?? null,
+      }
     }
+    jobId = saved.jobId
+  } else {
+    jobId = check.jobId
+    if (text && !check.textChars) await keepOffer(userId, jobId, { text, origin: "pasted" })
   }
-  const jobId = check.jobId
   if (runOf(userId, jobId)?.state === "running") return { kind: "running", jobId }
   const written = await db.cvDocument.findFirst({
     where: { userId, jobId, docType: "CV" },
     select: { id: true },
   })
   if (written) return { kind: "ready", jobId }
+
+  if (input.mode === "consent") {
+    try {
+      await consentCopyForJob({ userId, jobId })
+      return { kind: "ready", jobId }
+    } catch (error) {
+      if (error instanceof CvError) return { kind: "failed", jobId, error: error.code }
+      console.error("[quick-tailor] copy failed", error instanceof Error ? error.message : error)
+      return { kind: "failed", jobId, error: "copy-failed" }
+    }
+  }
 
   const key = runKey(userId, jobId)
   const runId = randomUUID()

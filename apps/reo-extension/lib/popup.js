@@ -228,6 +228,8 @@ async function showFit(tab, base) {
   if (running) {
     const step = fit.run.steps.find((entry) => entry.state === "running")
     line = step ? t(`fit.step.${step.step}`) : ""
+  } else if (fit.cv?.consentOnly) {
+    line = t("fit.stage.consent")
   } else if (fit.cv) {
     line = score == null ? t("fit.stage.cv") : t("fit.score", { n: score })
   } else if (fit.offer) {
@@ -244,6 +246,7 @@ async function showFit(tab, base) {
   show("fitLinks", Boolean(fit.cv) && !running)
   $("tailor").textContent = t(failed ? "fit.retry" : "popup.tailor")
   show("tailor", !fit.cv && !running)
+  show("consent", !fit.cv && !running)
   if (running) {
     say(t("fit.running"))
     fitWasRunning = true
@@ -255,18 +258,24 @@ async function showFit(tab, base) {
   }
 }
 
-/** "Dopasuj CV": the app adds the offer on this tab and tailors a CV for it; showFit follows it. */
-async function tailorOffer(button, tab, base) {
+/**
+ * "Dopasuj CV": the app adds the offer on this tab and tailors a CV for it; showFit follows it.
+ * `mode` "consent" asks no model: the general CV with only its GDPR clause naming the company.
+ */
+async function tailorOffer(button, tab, base, mode) {
   if (!tab?.url || !/^https?:/.test(tab.url)) return say(t("err.restricted"), "err")
   button.disabled = true
   say(t("fit.starting"))
-  const result = await ask({ type: "tailorOffer", url: tab.url, locale })
+  // the offer as the person sees it on the tab, when its panel script is there to say
+  const page = await chrome.tabs.sendMessage(tab.id, { type: "nr:screen" }).catch(() => null)
+  const result = await ask({ type: "tailorOffer", url: tab.url, locale, mode, page })
   button.disabled = false
   const data = result?.ok ? result.data : null
   if (!data) {
     return say(t(errorKey(result?.status === 401 ? "not-connected" : result?.error)), "err")
   }
   if (data.kind === "invalid" || data.kind === "limited") return say(t(`fit.${data.kind}`), "err")
+  if (data.kind === "failed") return say(t(errorKey(data.error)), "err")
   if (data.kind === "draft") {
     say(t("fit.draft"), "err")
     await chrome.tabs.create({ url: `${base}${data.path}` })
@@ -349,7 +358,9 @@ async function init() {
   show("addOffer", onWeb)
   $("tailor").textContent = t("popup.tailor")
   show("tailor", onWeb)
-  $("tailor").addEventListener("click", () => void tailorOffer($("tailor"), tab, base))
+  $("tailor").addEventListener("click", () => void tailorOffer($("tailor"), tab, base, "tailor"))
+  show("consent", onWeb)
+  $("consent").addEventListener("click", () => void tailorOffer($("consent"), tab, base, "consent"))
   show("audit", onProfile)
   show("readMail", onMail)
   $("audit").addEventListener("click", () => void auditProfile($("audit")))
