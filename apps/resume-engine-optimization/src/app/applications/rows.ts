@@ -49,15 +49,19 @@ function startOfToday(now = Date.now()): number {
   return day.getTime()
 }
 
-/** Whole days since the status changed: "dziś", "1 dzień", "5 dni". */
-export function daysLabel(iso: string, t: T, now = Date.now()): string {
-  const days = Math.max(
-    0,
-    Math.floor((startOfToday(now) - startOfToday(new Date(iso).getTime())) / DAY)
-  )
-  if (days === 0) return t("app.days.today")
+/** A number of whole days: "dziś", "1 dzień", "5 dni". */
+export function daysCountLabel(days: number, t: T): string {
+  if (days <= 0) return t("app.days.today")
   if (days === 1) return t("app.days.one")
   return t("app.days.many", { n: days })
+}
+
+/** Whole days since the status changed: "dziś", "1 dzień", "5 dni". */
+export function daysLabel(iso: string, t: T, now = Date.now()): string {
+  return daysCountLabel(
+    Math.floor((startOfToday(now) - startOfToday(new Date(iso).getTime())) / DAY),
+    t
+  )
 }
 
 export function daysSince(iso: string, now = Date.now()): number {

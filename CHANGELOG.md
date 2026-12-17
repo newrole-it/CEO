@@ -14,6 +14,8 @@ When you change something people can notice, add a line under Unreleased in the 
 
 ### Changed
 
+- Applications, "Active": the list is split into sections. Applications past "Applied" come first, with the furthest stage on top. Below them are the ones to follow up on, the ones still waiting for a reply, and the ones with no reply for 21 days, which are collapsed. Nothing changes status by itself: "Mark all as No response" closes the silent ones after you confirm, and you can undo it. A note or a mail on an application restarts the wait.
+- The other tabs, the Google Sheet and the MCP list now put later stages first, then "Applied", then closed applications.
 - The file of a CV or cover letter written for an offer has the company in its name, for example Jan_Kowalski_CV_Acme.pdf.
 - With your instructions, answers are drafted by the model instead of being copied from the answer bank, so they are marked as drafts to check.
 - The extension needs Chrome 116 or newer.

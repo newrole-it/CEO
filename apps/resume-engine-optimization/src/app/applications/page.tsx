@@ -4,7 +4,7 @@ import { SiteFrame } from "src/app/components/site/SiteFrame"
 import { translator } from "src/app/i18n/copy"
 import { getLocale } from "src/app/i18n/server"
 import getCurrentUser from "src/app/users/queries/getCurrentUser"
-import { listApplications } from "src/server/applications/service"
+import { lastContacts, listApplications } from "src/server/applications/service"
 import { matchScoresByJob } from "src/server/cv/match-rounds"
 import { sheetStatus } from "src/server/applications/sheet"
 import { listOffers } from "src/server/offers/service"
@@ -38,13 +38,14 @@ export default async function ApplicationsPage({
   const add = typeof params.add === "string" ? params.add.slice(0, 2000) : null
   // a link handed over by the extension is read for a person: sign in first, then come back
   if (!user && add) redirect(`/login?returnTo=${encodeURIComponent(toApplyPath(add))}`)
-  const [rows, sheet, offers] = user
+  const [rows, sheet, offers, contacts] = user
     ? await Promise.all([
         listApplications(user.id, { group: "all" }),
         sheetStatus(user.id),
         listOffers(user.id),
+        lastContacts(user.id),
       ])
-    : [[], null, []]
+    : [[], null, [], {}]
   const jobIds = rows.flatMap((row) => (row.jobId ? [row.jobId] : []))
   const matches = user ? await matchScoresByJob(user.id, jobIds) : {}
   const steps = user ? await visibleFirstSteps(user.id, offers) : null
@@ -57,6 +58,7 @@ export default async function ApplicationsPage({
       <ApplicationsScreen
         signedIn={Boolean(user)}
         initialRows={rows.map(toRow)}
+        contacts={contacts}
         offers={toApply}
         addUrl={add}
         matches={matches}
