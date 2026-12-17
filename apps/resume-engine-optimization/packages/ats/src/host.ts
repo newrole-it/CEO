@@ -26,6 +26,11 @@ export type AtsHost = {
     boardId: string
     companyName: string
   }) => Promise<ListedJob[] | null>
+  /**
+   * ISO country codes a large or rate-limited board reads first (a Workday tenant's country
+   * slices), so a read cut short still has the offers people here search for. Default: none.
+   */
+  firstCountries: () => string[]
 }
 
 /** The cap counted in this process only: right for one process, tests and a harvest run. */
@@ -65,6 +70,7 @@ function defaults(): AtsHost {
     takeDetailSlot: budget.take,
     detailFetchesRemaining: budget.remaining,
     cachedCareerListing: async () => null,
+    firstCountries: () => [],
   }
 }
 

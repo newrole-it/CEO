@@ -57,6 +57,11 @@ export function remoteRegionsFor(country: string): Region[] {
   return [...regions, "WORLD"]
 }
 
+/** The country a search means when it names none: MATCH_HOME_COUNTRY, else PL. */
+export function homeCountry(): string {
+  return (process.env.MATCH_HOME_COUNTRY?.trim() || "PL").slice(0, 2).toUpperCase()
+}
+
 /**
  * Neutral profile. fixtures/profile.json is an example (30k PLN floor, Warsaw-only)
  * and is nobody's live preference. Salary floor defaults to 1 PLN so a missing
@@ -68,16 +73,16 @@ export function liveProfile(
   expansion: QueryExpansion,
   options: { country?: string | null } = {}
 ): MatchProfile {
-  const homeCountry = (process.env.MATCH_HOME_COUNTRY?.trim() || "PL").slice(0, 2).toUpperCase()
-  const country = (options.country || homeCountry).slice(0, 2).toUpperCase()
-  const atHome = country === homeCountry
+  const home = homeCountry()
+  const country = (options.country || home).slice(0, 2).toUpperCase()
+  const atHome = country === home
   const titles = unique([expansion.canonicalRole.titleEn, expansion.canonicalRole.titlePl])
   const contracts = (process.env.MATCH_ACCEPTED_CONTRACTS || "")
     .split(",")
     .map((item) => item.trim())
     .filter((item): item is ContractType => (CONTRACTS as string[]).includes(item))
   const defaultCities =
-    homeCountry === "PL"
+    home === "PL"
       ? "Warsaw,Kraków,Krakow,Wrocław,Wroclaw,Gdańsk,Gdansk,Poznań,Poznan,Łódź,Lodz,Katowice"
       : ""
   const cities = atHome
@@ -96,7 +101,7 @@ export function liveProfile(
     seniority: windowFor(expansion.canonicalRole.seniority),
     location: {
       homeCity: atHome
-        ? process.env.MATCH_HOME_CITY?.trim() || (homeCountry === "PL" ? "Warsaw" : "")
+        ? process.env.MATCH_HOME_CITY?.trim() || (home === "PL" ? "Warsaw" : "")
         : "",
       homeCountry: country,
       remoteRegions: remoteRegionsFor(country),

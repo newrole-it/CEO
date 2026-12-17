@@ -78,6 +78,23 @@ describe("safeFetch policy on redirects", () => {
 })
 
 describe("pinned DNS lookup", () => {
+  it("hands back a 429 whose page runs past the error-body cap, cut short, instead of failing", async () => {
+    // Workday's Cloudflare answers a 28.5 kB "Security Check" page with its 429 (2026-12-10).
+    const page = `<html>${"x".repeat(28_500)}</html>`
+    let calls = 0
+    const fetchImpl = async () => {
+      calls += 1
+      return new Response(page, { status: 429, headers: { "retry-after": "1" } })
+    }
+    const response = await safeFetch("https://example.com/jobs", {
+      fetchImpl: fetchImpl as typeof fetch,
+      lookupImpl: async () => ["1.1.1.1"],
+    })
+    expect(response.status).toBe(429)
+    expect(response.body.length).toBe(20_000)
+    expect(calls).toBe(3)
+  })
+
   it("returns an address object when the runtime asks for every record", () => {
     const hits: Array<{ address: string; family: number }> = []
     pinnedLookup("93.184.216.34")("jobs.gft.com", { all: true }, (error, address) => {

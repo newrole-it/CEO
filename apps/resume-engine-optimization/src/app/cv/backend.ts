@@ -4,6 +4,7 @@ import { invoke } from "src/app/rpc"
 import type { CvEditorBackend } from "@newrole/cv-editor/backend"
 import answerTailorProposal from "./mutations/answerTailorProposal"
 import applyCvSection from "./mutations/applyCvSection"
+import consentCopyForJob from "./mutations/consentCopyForJob"
 import createGeneralLetter from "./mutations/createGeneralLetter"
 import improveCvSection from "./mutations/improveCvSection"
 import generateCoverLetter from "./mutations/generateCoverLetter"
@@ -38,6 +39,11 @@ export const newroleCvBackend: CvEditorBackend = {
   tailor: {
     cv: (input) => invoke(tailorCvForJob, input),
     letter: (input) => invoke(generateCoverLetter, input),
+    consentCopy: async (input) => {
+      const copied = await invoke(consentCopyForJob, input)
+      if (!copied) throw new Error("no result")
+      return copied
+    },
     progress: (runId) => invoke(getTailorProgress, { runId }),
     proposal: async (input) => {
       const answered = await invoke(answerTailorProposal, input)

@@ -19,6 +19,12 @@ export const SearchFilters = z.object({
   skills: z.array(item).max(12),
   excluded: z.array(item).max(12),
   places: z.array(item).max(6),
+  /** ISO 3166-1 alpha-2, or null for anywhere. Not a profile field. Old stored filters lack it. */
+  country: z
+    .string()
+    .regex(/^[A-Z]{2}$/)
+    .nullable()
+    .default(null),
   relocation: z.boolean(),
   workMode: z.enum(["remote", "hybrid", "onsite", "any"]),
   minPay: z.object({

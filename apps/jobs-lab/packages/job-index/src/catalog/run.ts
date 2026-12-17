@@ -273,30 +273,6 @@ export async function dueCatalogBoards(args: {
   return [...rows, ...candidates]
 }
 
-/** One due catalog board for the worker loop. False when none is due. */
-export async function indexNextCatalog(
-  http: HttpClient = createHttpClient(),
-  now = new Date()
-): Promise<boolean> {
-  const [row] = await dueCatalogBoards({ now, limit: 1 })
-  if (!row) return false
-  try {
-    const result = await checkCatalogBoard(row, { http, now })
-    console.log(
-      `Catalog ${row.provider}/${row.providerBoardId}: ${result.verdict.status}${
-        result.verdict.reason ? ` (${result.verdict.reason})` : ""
-      }, stored ${result.stored}`
-    )
-  } catch (error) {
-    console.error("Catalog check failed", error instanceof Error ? error.message : error)
-    await db.catalogBoard.update({
-      where: { id: row.id },
-      data: { checkedAt: now, nextCheckAt: new Date(now.getTime() + 6 * 60 * 60 * 1000) },
-    })
-  }
-  return true
-}
-
 /**
  * Providers checked in one lane. A shared API host keeps the 1 s pace that way without idle lanes.
  * Recruitee hosts each company on its own subdomain but limits the platform as a whole: six lanes
@@ -309,6 +285,11 @@ export const SHARED_HOST_PROVIDERS = new Set<SourceType>([
   "WORKABLE",
   "RECRUITEE",
 ])
+
+/** Lanes one provider's checks run in: one on a shared API host, `tenantLanes` where each company has its own host. */
+export function catalogLanes(provider: SourceType, tenantLanes: number): number {
+  return SHARED_HOST_PROVIDERS.has(provider) ? 1 : Math.max(1, tenantLanes)
+}
 
 export type BulkProgress = {
   checked: number
@@ -323,6 +304,8 @@ export async function checkCatalogBulk(args: {
   max?: number
   tenantLanes?: number
   onProgress?: (progress: BulkProgress) => void
+  /** Each lane finishes the board in hand and stops once this says so. */
+  stopped?: () => boolean
 }): Promise<BulkProgress> {
   const progress: BulkProgress = { checked: 0, verified: 0, stored: 0, reasons: {} }
   const robots = createRobotsCache()
@@ -330,7 +313,7 @@ export async function checkCatalogBulk(args: {
   const max = args.max ?? Number.POSITIVE_INFINITY
   const claimed = new Set<string>()
   async function lane(provider: SourceType) {
-    while (progress.checked < max) {
+    while (progress.checked < max && !args.stopped?.()) {
       const rows = await dueCatalogBoards({ providers: [provider], limit: 50 })
       const row = rows.find((item) => !claimed.has(item.id))
       if (!row) return
@@ -359,12 +342,142 @@ export async function checkCatalogBulk(args: {
   }
   const lanes: Promise<void>[] = []
   for (const provider of args.providers) {
-    const count = SHARED_HOST_PROVIDERS.has(provider) ? 1 : Math.max(1, args.tenantLanes ?? 6)
+    const count = catalogLanes(provider, args.tenantLanes ?? 6)
     for (let index = 0; index < count; index += 1) lanes.push(lane(provider))
   }
   await Promise.all(lanes)
   args.onProgress?.(progress)
   return progress
+}
+
+export type CatalogSource = "freehire" | "commoncrawl"
+
+/** A list import that brought nothing is tried again after this, not on every pass of the worker. */
+export const IMPORT_RETRY_MS = 6 * 60 * 60 * 1000
+/** How long the worker's catalog loop rests when no board is due. */
+const CATALOG_IDLE_MS = 60_000
+
+/** The worker imports the outside lists by itself unless CATALOG_IMPORT is off. */
+export function catalogImportEnabled(
+  env: Record<string, string | undefined> = process.env
+): boolean {
+  const raw = (env.CATALOG_IMPORT ?? "on").trim().toLowerCase()
+  return !["off", "false", "0"].includes(raw)
+}
+
+/**
+ * The lists to import now: each one the catalog does not hold yet, unless it was tried within
+ * IMPORT_RETRY_MS. Both lists are fixed snapshots (freehire at FREEHIRE_COMMIT, Common Crawl at
+ * CC_LATEST), so a list in the catalog is never fetched again; a newer snapshot is a new origin.
+ */
+export function catalogImportsDue(args: {
+  imported: Record<CatalogSource, boolean>
+  lastTried: Partial<Record<CatalogSource, number>>
+  now: number
+  enabled: boolean
+}): CatalogSource[] {
+  if (!args.enabled) return []
+  return (["freehire", "commoncrawl"] as const).filter((source) => {
+    if (args.imported[source]) return false
+    const tried = args.lastTried[source]
+    return tried === undefined || args.now - tried > IMPORT_RETRY_MS
+  })
+}
+
+const COMMONCRAWL_ORIGIN = `commoncrawl:${CC_LATEST}`
+
+async function importedSources(): Promise<Record<CatalogSource, boolean>> {
+  const [freehire, commoncrawl] = await Promise.all([
+    db.catalogBoard.findFirst({ where: { origin: FREEHIRE_ORIGIN }, select: { id: true } }),
+    db.catalogBoard.findFirst({ where: { origin: COMMONCRAWL_ORIGIN }, select: { id: true } }),
+  ])
+  return { freehire: Boolean(freehire), commoncrawl: Boolean(commoncrawl) }
+}
+
+async function catalogProviders(): Promise<SourceType[]> {
+  const rows = await db.catalogBoard.findMany({
+    distinct: ["provider"],
+    select: { provider: true },
+  })
+  return rows.map((row) => row.provider)
+}
+
+function rest(ms: number, stopped: () => boolean): Promise<void> {
+  return new Promise((resolve) => {
+    const started = Date.now()
+    const timer = setInterval(() => {
+      if (stopped() || Date.now() - started >= ms) {
+        clearInterval(timer)
+        resolve()
+      }
+    }, 1000)
+    timer.unref?.()
+  })
+}
+
+/**
+ * The outside catalog without anyone running a command: the worker imports freehire's list and
+ * Common Crawl's boards as candidates (once each), then checks every due board in parallel lanes,
+ * candidates and the daily re-read of verified boards alike, for as long as it runs. Common Crawl's
+ * import reads its index a block a second, so it runs beside the checks instead of before them.
+ */
+export async function runCatalog(args: {
+  stopped: () => boolean
+  indexing: () => boolean
+}): Promise<void> {
+  const lastTried: Partial<Record<CatalogSource, number>> = {}
+  let discovering: Promise<void> | null = null
+  while (!args.stopped()) {
+    try {
+      if (args.indexing()) {
+        const due = catalogImportsDue({
+          imported: await importedSources(),
+          lastTried,
+          now: Date.now(),
+          enabled: catalogImportEnabled(),
+        })
+        if (due.includes("freehire")) {
+          lastTried.freehire = Date.now()
+          const summaries = await importFreehire({})
+          const added = summaries.reduce((sum, item) => sum + item.added, 0)
+          console.log(`Catalog: freehire's list added ${added} candidate boards`)
+        }
+        if (due.includes("commoncrawl") && !discovering) {
+          lastTried.commoncrawl = Date.now()
+          discovering = importCommonCrawl({})
+            .then((summaries) => {
+              const added = summaries.reduce((sum, item) => sum + item.added, 0)
+              console.log(`Catalog: Common Crawl ${CC_LATEST} added ${added} candidate boards`)
+            })
+            .catch((error) =>
+              console.error(
+                "Catalog: Common Crawl import failed",
+                error instanceof Error ? error.message : error
+              )
+            )
+            .finally(() => {
+              discovering = null
+            })
+        }
+        const providers = await catalogProviders()
+        if (providers.length) {
+          const progress = await checkCatalogBulk({
+            providers,
+            stopped: () => args.stopped() || !args.indexing(),
+          })
+          if (progress.checked) {
+            console.log(
+              `Catalog: checked ${progress.checked}, verified ${progress.verified}, stored ${progress.stored} offers`
+            )
+          }
+        }
+      }
+    } catch (error) {
+      console.error("Catalog loop error", error instanceof Error ? error.message : error)
+    }
+    await rest(CATALOG_IDLE_MS, args.stopped)
+  }
+  await discovering
 }
 
 export async function catalogStatus() {

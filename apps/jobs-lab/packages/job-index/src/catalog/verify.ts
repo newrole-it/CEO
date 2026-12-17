@@ -137,8 +137,10 @@ async function readBoardPage(
   }
 }
 
-function reasonFromNote(note: string | undefined): CatalogReason {
+/** Why an unproven read failed, from its note. A rate limit (429) is passing: it is read again. */
+export function reasonFromNote(note: string | undefined): CatalogReason {
   const text = note || ""
+  if (/\b429\b|rate limit/i.test(text)) return "error"
   if (/identity check/i.test(text)) return "identity"
   if (/not found|404/i.test(text)) return "not_found"
   if (/no open jobs|has no open|empty jobs array|no jobs/i.test(text)) return "no_jobs"

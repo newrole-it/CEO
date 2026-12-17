@@ -1,6 +1,6 @@
 import { offerPay } from "@newrole/cv-core/evaluation"
 import { describe, expect, it } from "vitest"
-import { monthlyPay, payOf } from "./results"
+import { payOf } from "./results"
 import type { SearchResultView } from "src/server/offer-search/service"
 
 const pay = (salaryMin: number | null, salaryMax: number | null, salaryCurrency: string | null) =>
@@ -28,18 +28,5 @@ describe("payOf", () => {
         }
       )
     }
-  })
-})
-
-describe("monthlyPay", () => {
-  it("is the top of the range a month in the given currency, else null", () => {
-    expect(monthlyPay(pay(20000, 26000, "PLN/month"), "PLN")).toBe(26000)
-    expect(monthlyPay(pay(null, 240000, "PLN/year"), "pln")).toBe(20000)
-    expect(monthlyPay(pay(18000, null, "PLN/month"), "PLN")).toBe(18000)
-    expect(monthlyPay(pay(20000, 26000, "EUR/month"), "PLN")).toBeNull()
-    expect(monthlyPay(pay(150, 200, "PLN/hour"), "PLN")).toBeNull()
-    expect(monthlyPay(pay(800, 1000, "PLN/day"), "PLN")).toBeNull()
-    expect(monthlyPay(pay(20000, 26000, "PLN"), "PLN")).toBeNull()
-    expect(monthlyPay(pay(null, null, "PLN/month"), "PLN")).toBeNull()
   })
 })

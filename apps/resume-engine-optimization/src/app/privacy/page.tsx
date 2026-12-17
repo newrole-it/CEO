@@ -7,7 +7,7 @@ import { invoke } from "src/app/rpc"
 import getCurrentUser from "src/app/users/queries/getCurrentUser"
 import { jobSearchConfig } from "src/server/job-search/client"
 import { llmProvider } from "src/server/llm/client"
-import { EVALUATION_LIMIT, READ_LIMIT } from "src/server/offer-search/run"
+import { AUTO_EVALUATE_GOOD, AUTO_EVALUATE_TRIED } from "src/server/offer-search/listing-evaluate"
 import { operator } from "src/server/operator"
 import { controlParagraphs, llmParagraphs, serviceHost, servicePrivacy } from "./service"
 
@@ -57,8 +57,8 @@ export default async function PrivacyPage() {
         {llmParagraphs(locale, {
           noModel,
           jobSearch,
-          read: READ_LIMIT,
-          evaluated: EVALUATION_LIMIT,
+          read: AUTO_EVALUATE_TRIED,
+          evaluated: AUTO_EVALUATE_GOOD,
         }).map((line) => (
           <p key={line}>{line}</p>
         ))}

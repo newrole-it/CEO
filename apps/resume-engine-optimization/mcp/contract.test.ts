@@ -23,6 +23,7 @@ const TOOLS = [
   "applications_patterns",
   "applications_stats",
   "company_brief",
+  "cv_consent_copy",
   "cv_export_pdf",
   "cv_get",
   "cv_list",

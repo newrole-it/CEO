@@ -85,6 +85,16 @@ export type CvEditorBackend = {
       runId?: string
     }) => Promise<TailorResult>
     /**
+     * The general CV as it is, with only its consent clause naming `consentCompany`, stored as the
+     * CV for the offer; no model is asked. Without it TailorStart offers only tailoring.
+     */
+    consentCopy?: (input: {
+      jobId: string
+      /** The general CV to copy; the store's default without it */
+      baseCvId?: string
+      consentCompany: string
+    }) => Promise<TailorResult>
+    /**
      * The steps a run has reported so far (@newrole/cv-core/progress); null when the server has
      * not seen it. Without it TailorStart shows one line while it waits.
      */

@@ -628,7 +628,12 @@ function ReviewTab({
           </ul>
         </section>
       ) : null}
-      {notes && !notes.usedJobText ? (
+      {notes?.consentOnly ? (
+        <section className="cvt-note">
+          <p>{t("tl.r.consentOnly")}</p>
+        </section>
+      ) : null}
+      {notes && !notes.usedJobText && !notes.consentOnly ? (
         <section className="cvt-note cvt-note--warn">
           <p>{t("tl.r.noJobText")}</p>
         </section>
@@ -669,7 +674,9 @@ function ReviewTab({
           <p className="t-sm muted">{t("tl.r.gapsHint")}</p>
         </section>
       ) : null}
-      {!notes || empty ? <p className="t-sm muted">{t("tl.r.noNotes")}</p> : null}
+      {!notes || (empty && !notes.consentOnly) ? (
+        <p className="t-sm muted">{t("tl.r.noNotes")}</p>
+      ) : null}
 
       {jobId ? (
         <form

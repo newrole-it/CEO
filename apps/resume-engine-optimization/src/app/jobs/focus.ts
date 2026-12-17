@@ -13,9 +13,6 @@ export const afterDismiss = (nextId: string | null): string[] =>
 /** Add: the row's "Otwórz ofertę", which replaced its Add. */
 export const afterAdd = (id: string): string[] => [`open-${id}`, `toggle-${id}`, RESULTS_FOCUS]
 
-/** Evaluate: the moved row's toggle; in the weaker list, which may be closed, its summary. */
-export const afterEvaluate = (id: string): string[] => [`toggle-${id}`, "weaker", RESULTS_FOCUS]
-
 /** The first candidate under `root` that can take the focus: there, and not in a closed <details>. */
 export function focusTarget(root: ParentNode, candidates: string[]): HTMLElement | null {
   for (const key of candidates) {

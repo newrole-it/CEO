@@ -22,29 +22,34 @@ export function ConsentCompany({
   value,
   onChange,
   language,
+  required,
 }: {
   value: ConsentChoice
   onChange: (next: ConsentChoice) => void
   /** The CV's language: the clause is written in it */
   language: CvLocale
+  /** The clause always names the company: no box to turn it off, the name must be filled in */
+  required?: boolean
 }) {
   const { t } = useCvCopy()
   const nameId = useId()
   const company = value.company.trim()
   return (
     <div className="cvt-consent">
-      <label className="cvt-check">
-        <input
-          type="checkbox"
-          checked={value.on}
-          onChange={(event) => onChange({ ...value, on: event.target.checked })}
-        />
-        <span>
-          {t("tl.consent.label")}
-          <small>{t("tl.consent.hint")}</small>
-        </span>
-      </label>
-      {value.on ? (
+      {required ? null : (
+        <label className="cvt-check">
+          <input
+            type="checkbox"
+            checked={value.on}
+            onChange={(event) => onChange({ ...value, on: event.target.checked })}
+          />
+          <span>
+            {t("tl.consent.label")}
+            <small>{t("tl.consent.hint")}</small>
+          </span>
+        </label>
+      )}
+      {value.on || required ? (
         <>
           <Field label={t("tl.consent.company")} htmlFor={nameId}>
             <input
@@ -52,6 +57,7 @@ export function ConsentCompany({
               className="input"
               value={value.company}
               maxLength={CONSENT_COMPANY_MAX}
+              required={required}
               autoComplete="organization"
               onChange={(event) => onChange({ ...value, company: event.target.value })}
             />
