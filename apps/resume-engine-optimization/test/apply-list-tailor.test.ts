@@ -15,6 +15,7 @@ import {
   tailorTaskState,
 } from "../src/server/apply-list/tailor-task"
 import type { LlmClient } from "@newrole/llm/common"
+import type { HttpClient } from "../src/server/security/safe-fetch"
 import { syntheticCv } from "@newrole/cv-core/fixtures"
 
 /** The CV_TAILOR task (src/server/apply-list/tailor-task.ts): one CV per offer, steps on the task row. */
@@ -223,6 +224,34 @@ test("a LinkedIn offer without the person's text is never read by the task", asy
     runCvTailor({ userId: user.id, jobId: job.id, locale: "pl" }, { llm: fakeLlm(tailorReply) }),
     (error: Error) => error.message !== "needs-text"
   )
+})
+
+test("a board offer whose page refuses the app waits for its text, and is not written blind", async () => {
+  const user = await makeUser()
+  const job = await makeJob("justjoin.it")
+  await db.job.update({ where: { id: job.id }, data: { descriptionText: "" } })
+  await createCv({ userId: user.id, from: "content", content: syntheticCv(2), title: "Główne" })
+  limitKeys.push(`offer-read:${user.id}`)
+  // what theprotocol.it answered on 2026-12-10: 403 to the robots file and to the page
+  const refused = { status: 403, url: "", body: "", headers: {} }
+  const http = { get: async () => refused, post: async () => refused } as unknown as HttpClient
+  const llm = fakeLlm(tailorReply)
+  const payload = { userId: user.id, jobId: job.id, locale: "pl" }
+  await assert.rejects(runCvTailor(payload, { llm, http }), { message: "needs-text" })
+  assert.equal(llm.calls, 0)
+  assert.equal(await db.cvDocument.count({ where: { userId: user.id, jobId: job.id } }), 0)
+
+  // the text of the page the person opened, sent by the extension
+  await db.userOffer.create({
+    data: {
+      userId: user.id,
+      jobId: job.id,
+      text: "Szukamy osoby do platformy. Wymagamy Go. ".repeat(10),
+      textOrigin: "pasted",
+    },
+  })
+  await runCvTailor(payload, { llm, http })
+  assert.equal(await db.cvDocument.count({ where: { userId: user.id, jobId: job.id } }), 1)
 })
 
 test("two enqueues at once make one task", async () => {

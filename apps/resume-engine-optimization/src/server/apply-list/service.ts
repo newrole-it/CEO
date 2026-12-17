@@ -337,6 +337,8 @@ export async function listApplyList(userId: number): Promise<ApplyRow[]> {
     const task = tasks.get(offer.jobId)
     const maybeCvId = similar.get(offer.jobId) ?? null
     if (cvId) rows.push({ ...base, state: "ready", cvId })
+    // a run that stopped for want of the offer's text waits for it; it did not fail
+    else if (task?.error === "needs-text") rows.push({ ...base, state: "needs-text" })
     else if (task) rows.push({ ...base, state: task.state, error: task.error })
     else if (maybeCvId) rows.push({ ...base, state: "maybe-ready", maybeCvId })
     else if (isLinkedInUrl(job.originalUrl) && !offer.text) {

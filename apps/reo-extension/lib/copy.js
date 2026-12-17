@@ -92,7 +92,8 @@ const pl = {
   "apply.err.limited": "Za dużo wywołań modelu. Odczekaj godzinę.",
   "apply.err.no-changes": "Nie ma zmian do zebrania.",
   "apply.err.bad-payload": "Aplikacja nie przyjęła tej oferty. Zaznacz ją ponownie.",
-  "apply.err.needs-text": "Brakuje tekstu oferty. Otwórz ją na LinkedIn, żebym mógł ją przeczytać.",
+  "apply.err.needs-text":
+    "Brakuje tekstu oferty. Otwórz stronę tej oferty, żebym mógł ją przeczytać.",
   "apply.err.failed": "Coś poszło nie tak. Spróbuj ponownie.",
   "fill.download": "Pobierz CV",
   "fill.side": "Otwórz panel boczny",
@@ -492,7 +493,7 @@ const en = {
   "apply.err.limited": "Too many model calls. Wait an hour.",
   "apply.err.no-changes": "There are no changes to gather.",
   "apply.err.bad-payload": "The app didn't accept this offer. Tick it again.",
-  "apply.err.needs-text": "The offer's text is missing. Open it on LinkedIn so I can read it.",
+  "apply.err.needs-text": "The offer's text is missing. Open the offer's page so I can read it.",
   "apply.err.failed": "Something went wrong. Try again.",
   "fill.download": "Download CV",
   "fill.side": "Open the side panel",

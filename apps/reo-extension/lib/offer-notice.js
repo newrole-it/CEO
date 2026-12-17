@@ -7,12 +7,18 @@
  * one page.
  */
 import { errorKey, localeOf, translator } from "./copy.js"
-import { offerKey, readOffer, statusText } from "./offer.js"
+import {
+  MIN_OFFER_TEXT,
+  linkedInJobId,
+  offerKey,
+  offerText,
+  readOffer,
+  statusText,
+} from "./offer.js"
 import { formatDate } from "./i18n.js"
 import { adapterFor } from "./boards/index.js"
 import { downloadCv } from "./download.js"
 import { element, send, session } from "./page.js"
-import { pageInfo } from "./form.js"
 import { isBoardHost } from "./hosts.js"
 
 export function startOffer(options = {}) {
@@ -412,13 +418,15 @@ export function startOffer(options = {}) {
   /**
    * The app could not read this address by itself, but the open page names the company and the
    * role: the offer goes on the apply list from them, as a ticked card of a results list does, so
-   * "Dopasuj CV" never ends with nothing kept. The page's text goes with it only outside the job
-   * boards, whose pages the app reads itself and does not keep.
+   * "Dopasuj CV" never ends with nothing kept. The offer's text goes with it as the person's own
+   * copy, read from the page they have open: some boards answer the app's own request with 403
+   * (theprotocol.it, checked 2026-12-10), and a CV written without the text is written blind.
+   * LinkedIn keeps its own way (lib/pick.js): its text is sent only when the description is whole.
    */
   async function listFromPage(asked) {
     const offer = state.offer
     if (!offer?.company || !offer.title) return false
-    const text = isBoardHost(location.hostname) ? "" : pageInfo(document, location.href).text
+    const text = pageOfferText()
     const result = await send("applyAdd", {
       items: [
         {
@@ -440,12 +448,39 @@ export function startOffer(options = {}) {
     return true
   }
 
+  /** The open offer's text; none on LinkedIn, and none when the page shows too little of it. */
+  function pageOfferText() {
+    if (linkedInJobId(location.href) || /(^|\.)linkedin\.com$/i.test(location.hostname)) return ""
+    const text = offerText(document)
+    return text.length >= MIN_OFFER_TEXT ? text : ""
+  }
+
+  /**
+   * A listed offer whose text the app could not read by itself gets it from this page, once: the
+   * person opened the offer, which is what the app was waiting for.
+   */
+  async function sendMissingText() {
+    const asked = state.asked
+    const run = state.fit?.run
+    if (!state.offer || run?.state !== "failed" || run.error !== "needs-text") return
+    if (state.textSentFor === asked) return
+    const text = pageOfferText()
+    if (!text) return
+    state.textSentFor = asked
+    const result = await send("applyText", { url: state.offer.url, text, locale })
+    if (state.asked !== asked || !result.ok) return
+    await refreshFit()
+  }
+
   async function startTailor() {
     const asked = state.asked
     if (!state.offer || state.starting) return
     state.starting = true
     state.fitNote = null
     render()
+    // On a job board the app's own read often fails, so the page's text goes first.
+    if (isBoardHost(location.hostname) && pageOfferText() && (await listFromPage(asked))) return
+    if (state.asked !== asked) return
     const result = await send("tailorOffer", { url: state.offer.url, locale })
     if (state.asked !== asked) return
     state.starting = false
@@ -519,6 +554,7 @@ export function startOffer(options = {}) {
     if (fit.ok) tellApplyFrom(state.fit?.offer?.jobId ?? null)
     render()
     followRun()
+    void sendMissingText()
   }
 
   /**

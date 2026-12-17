@@ -64,6 +64,55 @@ export function jobPosting(doc) {
   return null
 }
 
+const MAX_OFFER_TEXT = 12000
+/** Shorter than this is a teaser, not an offer to write a CV for (MIN_TEXT in the app). */
+export const MIN_OFFER_TEXT = 200
+
+function tidy(text) {
+  return String(text == null ? "" : text)
+    .replace(/[ \t\u00a0]+/g, " ")
+    .replace(/\s*\n\s*/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim()
+}
+
+/** A JobPosting's description is HTML; read as text in a document that never runs or loads it. */
+function htmlText(html) {
+  try {
+    const parsed = new DOMParser().parseFromString(String(html), "text/html")
+    for (const node of parsed.querySelectorAll("script, style")) node.remove()
+    for (const node of parsed.querySelectorAll("br, p, li, div, h1, h2, h3, h4, tr"))
+      node.append("\n")
+    return tidy(parsed.body?.textContent)
+  } catch (_error) {
+    return ""
+  }
+}
+
+/**
+ * The text of the offer on the page the person has open, for the CV written for it: the
+ * description of the page's own JobPosting, else the page's main part, else the whole page.
+ * Read from the document as it is; nothing is clicked, expanded or fetched.
+ */
+export function offerText(doc) {
+  for (const script of doc.querySelectorAll("script[type='application/ld+json']")) {
+    let data
+    try {
+      data = JSON.parse(script.textContent)
+    } catch (_error) {
+      continue
+    }
+    for (const posting of postingsIn(data)) {
+      if (!clean(posting.title) || !shownOnPage(doc, clean(posting.title))) continue
+      const text = typeof posting.description === "string" ? htmlText(posting.description) : ""
+      if (text.length >= MIN_OFFER_TEXT) return text.slice(0, MAX_OFFER_TEXT)
+    }
+  }
+  const main = doc.querySelector("main, [role='main'], article") || doc.body
+  const text = tidy(main ? main.innerText || main.textContent : "")
+  return text.slice(0, MAX_OFFER_TEXT)
+}
+
 /**
  * LinkedIn's markup is not an API, so the window title backs it up. "Rola | Firma | LinkedIn" is an
  * assumption, not confirmed on a signed-in page; it only fits what the tracker stored from one. If
