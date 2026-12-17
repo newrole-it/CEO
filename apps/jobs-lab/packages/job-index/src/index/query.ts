@@ -2,13 +2,20 @@ import { Prisma } from "@newrole/jobs-lab-db"
 import db from "../db"
 import { runMatching } from "../matching/pipeline"
 import type { QueryExpansion } from "../matching/query-expansion.schema"
-import type { RawPosting } from "@newrole/matching/types"
+import type { NormalizedPosting, RawPosting } from "@newrole/matching/types"
+import type { MatchingConfig } from "@newrole/matching/config"
 import { createLlmClient, type LlmClient } from "../llm"
 import { explainMatch } from "../matching/explain"
 import { liveMatchingConfig, liveProfile, titleIsRelevant } from "../matching/live"
 import { APP_TO_SOURCE } from "@newrole/ats/sources"
 import { extractJobIndustry } from "@newrole/profile/industry"
-import { rankAgainstProfile, toSignals, bandFor } from "../profile/rank"
+import {
+  rankAgainstProfile,
+  toSignals,
+  bandFor,
+  type ProfileFit,
+  type ProfileSignals,
+} from "../profile/rank"
 import type { SourceType } from "@newrole/ats/schemas"
 import { countryFromQuery } from "../jobs/offer-facts"
 
@@ -29,7 +36,8 @@ function salaryText(job: {
   return `${job.salaryMin ?? job.salaryMax}${currency}`
 }
 
-function toRaw(
+/** An indexed job as the matching pipeline reads it; null for a source it does not know. */
+export function toRaw(
   job: {
     id: string
     title: string
@@ -66,6 +74,51 @@ function toRaw(
     postedAt: job.publishedAt ? job.publishedAt.toISOString() : undefined,
     fetchedAt: now.toISOString(),
   }
+}
+
+/**
+ * The profile layer (profile/rank.ts) on one posting whose query score cleared the floor: the job's
+ * industry by rules, or by the model when `llm` is given, and its pay in monthly PLN as the
+ * matching pipeline normalised it.
+ */
+export async function profileFitOf(args: {
+  queryScore: number
+  posting: NormalizedPosting
+  job:
+    | {
+        title: string
+        descriptionText: string
+        locationText: string | null
+        workplaceType: string
+        seniorityLevel: string | null
+      }
+    | undefined
+  signals: ProfileSignals
+  config: MatchingConfig
+  llm: LlmClient | null
+}): Promise<ProfileFit> {
+  const { posting, job } = args
+  const jobIndustry = await extractJobIndustry(
+    job?.title ?? posting.titleNorm,
+    job?.descriptionText ?? posting.raw.description ?? "",
+    args.llm
+  )
+  const salary =
+    posting.salary && (posting.salary.monthlyPlnMin != null || posting.salary.monthlyPlnMax != null)
+      ? { min: posting.salary.monthlyPlnMin, max: posting.salary.monthlyPlnMax }
+      : null
+  return rankAgainstProfile({
+    queryScore: args.queryScore,
+    signals: args.signals,
+    config: args.config,
+    title: job?.title ?? "",
+    description: job?.descriptionText ?? "",
+    location: job?.locationText ?? "",
+    workplace: job?.workplaceType ?? "",
+    salary,
+    seniority: job?.seniorityLevel,
+    jobIndustry,
+  })
 }
 
 /** Scores every active indexed job and writes one match row per offer at or above the floor. */
@@ -142,31 +195,17 @@ export async function publishIndexedMatches(args: {
     const posting = byId.get(score.postingId)
     if (!posting) continue
     const job = jobById.get(score.postingId)
-    let fit: ReturnType<typeof rankAgainstProfile> | null = null
+    let fit: ProfileFit | null = null
     if (signals) {
       const useLlm = llm && industryBudget > 0 && !job?.llmOptOut ? llm : null
       if (useLlm) industryBudget -= 1
-      const jobIndustry = await extractJobIndustry(
-        job?.title ?? posting.titleNorm,
-        job?.descriptionText ?? posting.raw.description ?? "",
-        useLlm
-      )
-      const salary =
-        posting.salary &&
-        (posting.salary.monthlyPlnMin != null || posting.salary.monthlyPlnMax != null)
-          ? { min: posting.salary.monthlyPlnMin, max: posting.salary.monthlyPlnMax }
-          : null
-      fit = rankAgainstProfile({
+      fit = await profileFitOf({
         queryScore: score.score,
+        posting,
+        job,
         signals,
         config,
-        title: job?.title ?? "",
-        description: job?.descriptionText ?? "",
-        location: job?.locationText ?? "",
-        workplace: job?.workplaceType ?? "",
-        salary,
-        seniority: job?.seniorityLevel,
-        jobIndustry,
+        llm: useLlm,
       })
     }
     const reason = fit

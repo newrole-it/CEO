@@ -14,12 +14,13 @@ import {
   type StepUpdate,
   type TailorStep,
 } from "@newrole/cv-core/progress"
+import type { CvLocale } from "@newrole/cv-core/blank"
 import type { OfferTextOrigin } from "@newrole/cv-core/tailor"
 import { CvEditorBackendProvider, useCvBackend, type CvEditorBackend } from "./backend"
 import { ConsentCompany, consentCompany, type ConsentChoice } from "./ConsentCompany"
 import { useCvCopy } from "./locale"
 import { STATE_KEY, STEP_KEYS, stepLine } from "./steps"
-import { tailorErrorKey } from "./tailor-errors"
+import { consentCopyErrorKey, tailorErrorKey } from "./tailor-errors"
 
 export type StartJob = {
   id: string
@@ -29,10 +30,23 @@ export type StartJob = {
   withheld: boolean
 }
 
-/** `hasLetter`: the CV has its general letter, which the letter for the offer is made from */
-export type StartCv = { id: string; title: string; isDefault: boolean; hasLetter?: boolean }
+/**
+ * `hasLetter`: the CV has its general letter, which the letter for the offer is made from.
+ * `hasContent`: it is editable, not only an uploaded PDF, so it can be copied with a new clause.
+ */
+export type StartCv = {
+  id: string
+  title: string
+  isDefault: boolean
+  language: CvLocale
+  hasContent: boolean
+  hasLetter?: boolean
+}
 
 type Phase = "idle" | "cv" | "letter"
+
+/** Tailor the CV with the model, or send the general CV with only its consent clause changed */
+type Mode = "tailor" | "consent"
 
 /** How often the page asks for the run's steps while it waits. */
 const POLL_MS = 1000
@@ -90,6 +104,9 @@ function Start({ job, cvs, hasLetter }: StartProps) {
     company: job.company,
   })
   const [phase, setPhase] = useState<Phase>("idle")
+  const canCopy = Boolean(backend.tailor.consentCopy) && cvs.length > 0
+  const [mode, setMode] = useState<Mode>("tailor")
+  const [copying, setCopying] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [runId, setRunId] = useState<string | null>(null)
   const [steps, setSteps] = useState<StepUpdate[]>([])
@@ -163,6 +180,24 @@ function Start({ job, cvs, hasLetter }: StartProps) {
     }
   }
 
+  // no model: the general CV as it is, its clause naming the company, opened in the editor
+  async function copyWithConsent() {
+    const copy = backend.tailor.consentCopy
+    const company = consent.company.trim()
+    if (!copy || !company) return
+    setError(null)
+    setCopying(true)
+    try {
+      const cv = await copy({ jobId: job.id, baseCvId: base || undefined, consentCompany: company })
+      router.replace(backend.routes.document(cv.id))
+    } catch (failure) {
+      setError(t(consentCopyErrorKey(failure)))
+      setCopying(false)
+    }
+  }
+
+  const chosen = cvs.find((cv) => cv.id === base)
+  const consentMode = canCopy && mode === "consent"
   const shownSteps: TailorStep[] = [...TAILOR_STEPS, ...(withLetter ? LETTER_STEPS : [])]
 
   const busy = phase !== "idle"
@@ -176,7 +211,7 @@ function Start({ job, cvs, hasLetter }: StartProps) {
           <span className="t-sm muted">{job.company}</span>
         </div>
       </div>
-      <p>{t("tl.start.lead")}</p>
+      {consentMode ? null : <p>{t("tl.start.lead")}</p>}
 
       {busy && backend.tailor.progress ? (
         <div className="stack-sm">
@@ -238,9 +273,38 @@ function Start({ job, cvs, hasLetter }: StartProps) {
           className="cvt-start"
           onSubmit={(event) => {
             event.preventDefault()
-            void start()
+            void (consentMode ? copyWithConsent() : start())
           }}
         >
+          {canCopy ? (
+            <fieldset className="cvt-start__modes" disabled={copying}>
+              <legend className="t-sm">{t("tl.start.mode")}</legend>
+              {(["tailor", "consent"] as const).map((entry) => (
+                <label key={entry} className="cvt-check">
+                  <input
+                    type="radio"
+                    name={`${baseId}-mode`}
+                    checked={mode === entry}
+                    onChange={() => {
+                      setMode(entry)
+                      setError(null)
+                    }}
+                  />
+                  <span>
+                    {t(entry === "tailor" ? "tl.start.mode.tailor" : "tl.start.mode.consent")}
+                    <small>
+                      {t(
+                        entry === "tailor"
+                          ? "tl.start.mode.tailorHint"
+                          : "tl.start.mode.consentHint"
+                      )}
+                    </small>
+                  </span>
+                </label>
+              ))}
+            </fieldset>
+          ) : null}
+
           <div className="cvt-start__row">
             <Field label={t("tl.start.base")} htmlFor={baseId}>
               <select
@@ -257,24 +321,40 @@ function Start({ job, cvs, hasLetter }: StartProps) {
                 ))}
               </select>
             </Field>
-            <Field
-              label={t("tl.start.language")}
-              htmlFor={languageId}
-              hint={t("tl.start.languageHint")}
-            >
-              <select
-                id={languageId}
-                className="select"
-                value={language}
-                onChange={(event) => setLanguage(event.target.value === "en" ? "en" : "pl")}
+            {consentMode ? null : (
+              <Field
+                label={t("tl.start.language")}
+                htmlFor={languageId}
+                hint={t("tl.start.languageHint")}
               >
-                <option value="pl">{t("cv.lang.pl")}</option>
-                <option value="en">{t("cv.lang.en")}</option>
-              </select>
-            </Field>
+                <select
+                  id={languageId}
+                  className="select"
+                  value={language}
+                  onChange={(event) => setLanguage(event.target.value === "en" ? "en" : "pl")}
+                >
+                  <option value="pl">{t("cv.lang.pl")}</option>
+                  <option value="en">{t("cv.lang.en")}</option>
+                </select>
+              </Field>
+            )}
           </div>
 
-          {!offerText ? (
+          {consentMode ? (
+            <>
+              {chosen && !chosen.hasContent ? (
+                <p className="cvt-notice" role="status">
+                  {t("tl.err.noContent")}
+                </p>
+              ) : null}
+              <ConsentCompany
+                value={consent}
+                onChange={setConsent}
+                language={chosen?.language ?? language}
+                required
+              />
+            </>
+          ) : !offerText ? (
             <p className="t-sm muted" role="status">
               {t("tl.start.reading")}
             </p>
@@ -290,38 +370,42 @@ function Start({ job, cvs, hasLetter }: StartProps) {
             </p>
           )}
 
-          <Field label={t("tl.start.note")} htmlFor={noteId} hint={t("tl.start.noteOffer")}>
-            <textarea
-              id={noteId}
-              className="textarea"
-              rows={3}
-              maxLength={4000}
-              value={note}
-              placeholder={t("tl.start.notePh")}
-              onChange={(event) => setNote(event.target.value)}
-            />
-          </Field>
+          {consentMode ? null : (
+            <>
+              <Field label={t("tl.start.note")} htmlFor={noteId} hint={t("tl.start.noteOffer")}>
+                <textarea
+                  id={noteId}
+                  className="textarea"
+                  rows={3}
+                  maxLength={4000}
+                  value={note}
+                  placeholder={t("tl.start.notePh")}
+                  onChange={(event) => setNote(event.target.value)}
+                />
+              </Field>
 
-          <ConsentCompany value={consent} onChange={setConsent} language={language} />
+              <ConsentCompany value={consent} onChange={setConsent} language={language} />
 
-          {hasLetter ? null : (
-            <label className="cvt-check">
-              <input
-                type="checkbox"
-                checked={withLetter}
-                onChange={(event) => setWithLetter(event.target.checked)}
-              />
-              <span>
-                {t("tl.start.letter")}
-                <small>
-                  {t(
-                    cvs.find((cv) => cv.id === base)?.hasLetter
-                      ? "tl.start.letterHintGeneral"
-                      : "tl.start.letterHint"
-                  )}
-                </small>
-              </span>
-            </label>
+              {hasLetter ? null : (
+                <label className="cvt-check">
+                  <input
+                    type="checkbox"
+                    checked={withLetter}
+                    onChange={(event) => setWithLetter(event.target.checked)}
+                  />
+                  <span>
+                    {t("tl.start.letter")}
+                    <small>
+                      {t(
+                        cvs.find((cv) => cv.id === base)?.hasLetter
+                          ? "tl.start.letterHintGeneral"
+                          : "tl.start.letterHint"
+                      )}
+                    </small>
+                  </span>
+                </label>
+              )}
+            </>
           )}
 
           {error ? (
@@ -331,9 +415,21 @@ function Start({ job, cvs, hasLetter }: StartProps) {
           ) : null}
 
           <div>
-            <Button type="submit" variant="primary" icon={<Sparkles />}>
-              {t("tl.start.go")}
-            </Button>
+            {consentMode ? (
+              <Button
+                type="submit"
+                variant="primary"
+                icon={<FileText />}
+                loading={copying}
+                disabled={!consent.company.trim() || chosen?.hasContent === false}
+              >
+                {t("tl.start.goConsent")}
+              </Button>
+            ) : (
+              <Button type="submit" variant="primary" icon={<Sparkles />}>
+                {t("tl.start.go")}
+              </Button>
+            )}
           </div>
         </form>
       )}

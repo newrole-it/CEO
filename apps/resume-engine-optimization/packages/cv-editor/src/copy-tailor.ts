@@ -29,6 +29,14 @@ export const tailorPl = {
   "tl.start.notePh": "Np. podkreśl doświadczenie z płatnościami, pomiń projekty poboczne.",
   "tl.start.noteOffer": "Tu możesz też wkleić treść oferty.",
   "tl.start.go": "Dostosuj CV",
+  "tl.start.mode": "Co chcesz wysłać?",
+  "tl.start.mode.tailor": "CV dopasowane do tej oferty",
+  "tl.start.mode.tailorHint":
+    "Model przeczyta ofertę i przestawi akcenty w Twoim CV. To chwilę potrwa.",
+  "tl.start.mode.consent": "CV ogólne, zmieniona tylko klauzula RODO",
+  "tl.start.mode.consentHint":
+    "Gdy Twoje CV już pasuje do oferty. Kopia CV ogólnego z nazwą tej firmy w klauzuli, bez modelu. Dopasować je możesz później.",
+  "tl.start.goConsent": "Utwórz CV z klauzulą",
   "tl.start.withheld":
     "Strona tej oferty zastrzega, że jej treści nie wolno przetwarzać przez AI, więc model zobaczy tylko firmę i stanowisko. Żeby dopasowanie było dokładne, wklej poniżej najważniejsze wymagania.",
   "tl.start.noText":
@@ -104,6 +112,9 @@ export const tailorPl = {
     "Model AI nie jest skonfigurowany, więc nie da się dopasować CV. Ustawisz go w konfiguracji aplikacji.",
   "tl.err.noBase": "Nie ma CV ani profilu, od których można zacząć. Dodaj CV i spróbuj ponownie.",
   "tl.err.noJob": "Tej oferty nie ma już w indeksie.",
+  "tl.err.copy": "Nie udało się utworzyć CV. Nic nie zmieniono, spróbuj ponownie.",
+  "tl.err.noContent":
+    "To CV jest tylko wgranym plikiem PDF. Utwórz najpierw jego wersję do edycji w Moich CV.",
   "tl.err.failed": "Model nie zwrócił poprawnego wyniku. Nic nie zmieniono, spróbuj ponownie.",
   "tl.err.letter": "CV jest gotowe, ale listu nie udało się napisać. Dodasz go w edytorze.",
 
@@ -189,6 +200,8 @@ export const tailorPl = {
   "tl.r.gaps": "Tego oferta wymaga, a w Twoich danych nie ma",
   "tl.r.gapsHint": "Model tego nie dopisał. Jeśli to masz, dodaj sam.",
   "tl.r.noNotes": "Model nie zostawił uwag.",
+  "tl.r.consentOnly":
+    "To Twoje CV ogólne bez zmian, tylko klauzula RODO wskazuje tę firmę. Model go nie dopasowywał. Jeśli chcesz, dopasuj je poniżej.",
   "tl.r.match": "Ocena dopasowania",
   "tl.r.matchScore": "Dopasowanie do wymagań oferty: {n}%.",
   "tl.r.matchAts": "Wymagane słowa kluczowe w CV: {found} z {total}.",
@@ -330,6 +343,14 @@ export const tailorEn: Record<keyof typeof tailorPl, string> = {
   "tl.start.notePh": "E.g. stress the payments experience, leave out side projects.",
   "tl.start.noteOffer": "You can also paste the text of the offer here.",
   "tl.start.go": "Tailor CV",
+  "tl.start.mode": "What do you want to send?",
+  "tl.start.mode.tailor": "A CV tailored to this offer",
+  "tl.start.mode.tailorHint":
+    "The model reads the offer and shifts the emphasis in your CV. It takes a moment.",
+  "tl.start.mode.consent": "Your general CV, only the GDPR clause changed",
+  "tl.start.mode.consentHint":
+    "When your CV already fits the offer. A copy of your general CV with this company named in the consent clause, no model involved. You can still tailor it later.",
+  "tl.start.goConsent": "Create the CV with the clause",
   "tl.start.withheld":
     "This offer's site says its content must not be processed by AI, so the model sees only the company and role. For a precise match, paste the main requirements below.",
   "tl.start.noText":
@@ -405,6 +426,9 @@ export const tailorEn: Record<keyof typeof tailorPl, string> = {
     "No AI model is configured, so the CV can't be tailored. Set one up in the app's configuration.",
   "tl.err.noBase": "There's no CV or profile to start from. Add a CV and try again.",
   "tl.err.noJob": "This offer is no longer in the index.",
+  "tl.err.copy": "The CV couldn't be created. Nothing changed, so try again.",
+  "tl.err.noContent":
+    "This CV is only an uploaded PDF. Create an editable version of it in My CV first.",
   "tl.err.failed": "The model didn't return a usable result. Nothing changed, so try again.",
   "tl.err.letter":
     "The CV is ready, but the letter couldn't be written. You can add it in the editor.",
@@ -489,6 +513,8 @@ export const tailorEn: Record<keyof typeof tailorPl, string> = {
   "tl.r.gaps": "The offer asks for this, and your data doesn't show it",
   "tl.r.gapsHint": "The model didn't add it. If you have it, add it yourself.",
   "tl.r.noNotes": "The model left no notes.",
+  "tl.r.consentOnly":
+    "This is your general CV unchanged, only the GDPR clause names this company. No model tailored it. If you want, tailor it below.",
   "tl.r.match": "Match score",
   "tl.r.matchScore": "Match with the offer's requirements: {n}%.",
   "tl.r.matchAts": "Required keywords in the CV: {found} of {total}.",

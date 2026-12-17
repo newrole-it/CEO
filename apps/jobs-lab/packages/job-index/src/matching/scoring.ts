@@ -240,7 +240,16 @@ function containsKeyword(text: string, kw: string): boolean {
 
 /* ---------------- main ---------------- */
 
-export function scorePosting(posting: NormalizedPosting, profile: MatchProfile, now: Date): ScoreResult {
+/**
+ * Optional overrides of the scoring. `location` replaces locationMatch for every posting: a caller
+ * that has already filtered the postings by place (the lab's listing, browse.ts) passes a constant,
+ * so place neither costs points nor adds the location_ineligible penalty. Without it, as before.
+ */
+export type ScoringOptions = {
+  location?: (posting: NormalizedPosting) => { value: number; reason: string };
+};
+
+export function scorePosting(posting: NormalizedPosting, profile: MatchProfile, now: Date, options: ScoringOptions = {}): ScoreResult {
   const title = titleMatch(posting, profile);
   const g = Math.min(1, GATE_BASE + GATE_SLOPE * title.value);
   const gate = {
@@ -250,7 +259,7 @@ export function scorePosting(posting: NormalizedPosting, profile: MatchProfile, 
   const parts: Array<[ComponentId, { value: number; reason: string }]> = [
     ["title", title],
     ["seniority", seniorityMatch(posting, profile)],
-    ["location", locationMatch(posting, profile)],
+    ["location", options.location ? options.location(posting) : locationMatch(posting, profile)],
     ["salary", salaryMatch(posting, profile)],
     ["freshness", freshnessMatch(posting, now)],
     ["source", sourceMatch(posting)],
@@ -310,10 +319,10 @@ export function scorePosting(posting: NormalizedPosting, profile: MatchProfile, 
 }
 
 /** Score + sort (desc score, then fresher, then id) — deterministic ranking. */
-export function rankPostings(postings: NormalizedPosting[], profile: MatchProfile, now: Date): ScoreResult[] {
+export function rankPostings(postings: NormalizedPosting[], profile: MatchProfile, now: Date, options: ScoringOptions = {}): ScoreResult[] {
   const byId = new Map(postings.map((p) => [p.id, p]));
   return postings
-    .map((p) => scorePosting(p, profile, now))
+    .map((p) => scorePosting(p, profile, now, options))
     .sort(
       (a, b) =>
         b.score - a.score ||

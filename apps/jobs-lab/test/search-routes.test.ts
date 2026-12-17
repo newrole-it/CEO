@@ -1,12 +1,20 @@
-import "./only-test-db"
+import { testDb } from "./only-test-db"
 import assert from "node:assert/strict"
-import { test } from "node:test"
+import { after, test } from "node:test"
+import type { PrismaClient } from "@newrole/jobs-lab-db"
+import { configureJobIndex } from "@newrole/job-index/host"
 import { POST } from "../src/app/api/search/route"
+import { POST as BROWSE } from "../src/app/api/browse/route"
 import { GET } from "../src/app/api/search/[runId]/route"
 import { DELETE } from "../src/app/api/requester/[id]/route"
 
-// Only the answers that come before the database: the routes call labDb(), which these tests never
-// reach (it would bind the lab's own database, not the test one).
+// The search routes are tested only for the answers that come before the database: they call
+// labDb(), which would bind the lab's own database, not the test one. /api/browse only reads, so its
+// 200 is tested too, with labDb()'s client (kept on globalThis, src/server/engine.ts) set to the
+// test database's and no model for the expansion cache's background call.
+configureJobIndex({ db: testDb, llm: () => null })
+;(globalThis as unknown as { labPrisma?: PrismaClient }).labPrisma = testDb
+after(() => testDb.$disconnect())
 const token = "test-search-token"
 const requester = "requester_0123456789"
 
@@ -91,4 +99,129 @@ test("a malformed request is 400 with a code", async () => {
     })
     assert.equal(del.status, 400)
   })
+})
+
+const browseFilters = {
+  roles: ["Head of Engineering"],
+  country: "PL",
+  level: null,
+  skills: [],
+  excluded: [],
+  places: [],
+  relocation: false,
+  workMode: "remote",
+  minPay: { amount: null, currency: null, period: "month", contract: null },
+  contracts: [],
+  industries: [],
+  industryMode: "any",
+  languages: [],
+  freshnessDays: 30,
+}
+
+const browseBody = (body: unknown, auth?: string) =>
+  request("/api/browse", { method: "POST", auth, body: JSON.stringify(body) })
+
+test("/api/browse is 404 without JOB_SEARCH_TOKEN", async () => {
+  await withToken(undefined, async () => {
+    const reply = await BROWSE(
+      browseBody({ locale: "pl", filters: browseFilters }, `Bearer ${token}`)
+    )
+    assert.equal(reply.status, 404)
+  })
+})
+
+test("/api/browse is 401 without the right bearer token", async () => {
+  await withToken(token, async () => {
+    for (const auth of [undefined, "Bearer wrong", token]) {
+      const reply = await BROWSE(browseBody({ locale: "pl", filters: browseFilters }, auth))
+      assert.equal(reply.status, 401)
+      assert.deepEqual(await reply.json(), { error: "unauthorized" })
+    }
+  })
+})
+
+test("/api/browse is 400 with a code on a bad body", async () => {
+  await withToken(token, async () => {
+    const auth = `Bearer ${token}`
+    const notJson = await BROWSE(request("/api/browse", { method: "POST", auth, body: "{" }))
+    assert.equal(notJson.status, 400)
+    assert.deepEqual(await notJson.json(), { code: "bad-request" })
+    for (const body of [
+      { locale: "pl", filters: {} },
+      { locale: "pl", filters: { ...browseFilters, country: "Poland" } },
+      { locale: "pl", filters: browseFilters, requester: requester },
+      { filters: browseFilters },
+    ]) {
+      const reply = await BROWSE(browseBody(body, auth))
+      assert.equal(reply.status, 400, JSON.stringify(body))
+      assert.deepEqual(await reply.json(), { code: "bad-request" })
+    }
+  })
+})
+
+test("/api/browse answers a listing", async () => {
+  const key = `routes${Date.now()}`
+  const company = await testDb.company.create({
+    data: { name: `Acme ${key}`, normalizedName: `acme-${key}` },
+  })
+  const offer = await testDb.job.create({
+    data: {
+      companyId: company.id,
+      sourceType: "LEVER",
+      title: "Head of Engineering",
+      normalizedTitle: "head of engineering",
+      summary: "Head of Engineering",
+      descriptionText: "Lead engineering teams.",
+      locationText: "Remote, Poland",
+      countryCode: "PL",
+      countries: ["PL"],
+      workplaceType: "REMOTE",
+      originalUrl: `https://jobs.lever.co/acme/${key}`,
+      canonicalUrl: `https://jobs.lever.co/acme/${key}`,
+      contentHash: `hash-${key}`,
+      identityKey: key,
+      fingerprint: `fp-${key}`,
+      publishedAt: new Date(),
+    },
+  })
+  try {
+    await withToken(token, async () => {
+      const reply = await BROWSE(
+        browseBody({ locale: "pl", filters: browseFilters }, `Bearer ${token}`)
+      )
+      assert.equal(reply.status, 200)
+      const json = await reply.json()
+      assert.deepEqual(Object.keys(json).sort(), ["country", "expansion", "matches", "total"])
+      assert.equal(json.country, "PL")
+      assert.ok(["llm", "example", "minimal"].includes(json.expansion))
+      assert.equal(typeof json.total, "number")
+      assert.ok(json.matches.length <= 200)
+      const match = json.matches.find((item: { id: string }) => item.id === offer.id)
+      assert.deepEqual(Object.keys(match).sort(), [
+        "band",
+        "company",
+        "countries",
+        "firstSeenAt",
+        "id",
+        "jobStatus",
+        "lines",
+        "location",
+        "payListed",
+        "publishedAt",
+        "reason",
+        "remoteRegions",
+        "salaryCurrency",
+        "salaryMax",
+        "salaryMin",
+        "score",
+        "seniority",
+        "title",
+        "url",
+        "viaIntermediary",
+        "workMode",
+      ])
+    })
+  } finally {
+    await testDb.company.delete({ where: { id: company.id } })
+  }
 })

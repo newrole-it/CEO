@@ -1,7 +1,7 @@
 import { Prisma } from "@newrole/jobs-lab-db"
 import db from "./db"
 import { indexNextDue } from "./index/run"
-import { indexNextCatalog } from "./catalog/run"
+import { runCatalog } from "./catalog/run"
 import { ensureFxRates } from "@newrole/matching/fx"
 import { maybeSyncOfferSearch } from "./discovery/offer-sync"
 import { offerIndexEnabled } from "./offer-index"
@@ -224,6 +224,12 @@ export async function workerLoop(signal?: { stopped: boolean }) {
   const beat = () => void jobIndexHost().heartbeat("worker")
   beat()
   setInterval(beat, SERVICE_BEAT_MS).unref()
+  // The outside catalog runs beside this loop, in its own lanes: imports, candidate checks and the
+  // daily re-read of verified boards (catalog/run.ts). Hosts keep their pace across both.
+  const catalog = runCatalog({
+    stopped: () => Boolean(signal?.stopped),
+    indexing: offerIndexEnabled,
+  })
   while (!signal?.stopped) {
     try {
       if (Date.now() - lastRecover > 60_000) {
@@ -244,10 +250,8 @@ export async function workerLoop(signal?: { stopped: boolean }) {
       backoff = 1000
       const indexing = offerIndexEnabled()
       if (!did && !signal?.stopped) {
-        // Watched companies first, then the seed catalog, then the checked outside catalog.
-        const indexed =
-          indexing &&
-          ((await indexNextWatched()) || (await indexNextDue()) || (await indexNextCatalog()))
+        // Watched companies first, then the seed catalog. The outside catalog has its own loop.
+        const indexed = indexing && ((await indexNextWatched()) || (await indexNextDue()))
         if (!indexed) await sleep(5000)
       }
       if (indexing && !signal?.stopped) await maybeSyncOfferSearch()
@@ -264,6 +268,7 @@ export async function workerLoop(signal?: { stopped: boolean }) {
   } catch (error) {
     console.error("Could not requeue in-flight work", error)
   }
+  await catalog
 }
 
 function sleep(ms: number) {

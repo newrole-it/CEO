@@ -7,6 +7,7 @@ import {
   salaryCurrencies,
   seniorityValues,
 } from "@newrole/profile/schema"
+import { countryFromText, matchPlaces } from "@newrole/matching/places"
 import { FILTER_ITEM_MAX, filtersDiffer, PAY_MAX, SearchFilters } from "src/shared/offer-search"
 
 export { SearchFilters }
@@ -37,6 +38,24 @@ function oneOf<T extends string>(values: readonly T[], value: unknown): T | null
   return values.find((candidate) => candidate === value) ?? null
 }
 
+const DEFAULT_COUNTRY = "PL"
+
+/** The country a place names: a country name or code, else the one country of a city or region in it. */
+function countryOfPlace(place: string): string | null {
+  const direct = countryFromText(place)
+  if (direct) return direct
+  const { countries } = matchPlaces(place)
+  return countries.length === 1 ? countries[0]! : null
+}
+
+function countryFromPlaces(places: string[]): string {
+  for (const place of places) {
+    const country = countryOfPlace(place)
+    if (country) return country
+  }
+  return DEFAULT_COUNTRY
+}
+
 export function filtersFromProfile(profile: CandidateProfile | null): SearchFilters {
   if (!profile) {
     return {
@@ -45,6 +64,7 @@ export function filtersFromProfile(profile: CandidateProfile | null): SearchFilt
       skills: [],
       excluded: [],
       places: [],
+      country: DEFAULT_COUNTRY,
       relocation: false,
       workMode: "any",
       minPay: { amount: null, currency: null, period: "month", contract: null },
@@ -60,12 +80,14 @@ export function filtersFromProfile(profile: CandidateProfile | null): SearchFilt
     title.trim().slice(0, FILTER_ITEM_MAX)
   )
   const floor = profile.salaryFloor
+  const places = unique([profile.homeCity ?? "", ...asStringList(profile.locations)]).slice(0, 6)
   return {
     roles: unique(titles).slice(0, MAX_ROLES),
     level: oneOf(seniorityValues, profile.seniority),
     skills: unique(asStringList(profile.skills)).slice(0, MAX_SKILLS),
     excluded: [],
-    places: unique([profile.homeCity ?? "", ...asStringList(profile.locations)]).slice(0, 6),
+    places,
+    country: countryFromPlaces(places),
     relocation: profile.relocation === true,
     workMode: oneOf(WORK_MODES, profile.remotePreference) ?? "any",
     minPay: {

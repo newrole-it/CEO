@@ -21,6 +21,7 @@ export const mcpPl = {
   "mcp.tool.cv_get.title": "Pokaż CV",
   "mcp.tool.cv_update.title": "Popraw CV",
   "mcp.tool.cv_export_pdf.title": "Wygeneruj PDF",
+  "mcp.tool.cv_consent_copy.title": "CV ogólne z klauzulą dla firmy",
   "mcp.tool.answers_search.title": "Szukaj w bazie odpowiedzi",
   "mcp.tool.answer_save.title": "Zapisz odpowiedź",
   "mcp.tool.answer_draft.title": "Napisz szkic odpowiedzi",
@@ -179,6 +180,13 @@ export const mcpPl = {
     "Nie znaleziono Chrome, więc nie mogę wygenerować PDF. Ustaw CHROME_PATH albo otwórz {link} i wydrukuj do PDF.",
   "mcp.cv.pdfFailed": "Nie udało się wygenerować PDF dla „{title}”. Spróbuj z {link}.",
   "mcp.cv.pdfSaved": "Zapisano PDF: {path}",
+  "mcp.consent.done":
+    "Gotowe: CV pod tę ofertę (id {id}) to kopia Twojego CV ogólnego, w klauzuli RODO jest teraz „{company}”. Nic innego się nie zmieniło, model go nie dopasowywał. PDF: cv_export_pdf z id {id}, edycja: {link}",
+  "mcp.consent.exists":
+    "Ta oferta ma już CV (id {id}, {link}). Nic nie zmieniono. Żeby je zastąpić kopią CV ogólnego, wywołaj ponownie z replace: true; obecna treść zostanie w historii wersji.",
+  "mcp.consent.noContent":
+    "To CV ogólne jest tylko wgranym PDF-em. Utwórz jego wersję do edycji na {link}, potem spróbuj ponownie.",
+  "mcp.consent.noCompany": "Oferta nie ma nazwy firmy. Podaj ją w company.",
 
   // answers
   "mcp.answers.head": "Odpowiedzi ({n}):",
@@ -321,6 +329,7 @@ export const mcpEn: Record<keyof typeof mcpPl, string> = {
   "mcp.tool.cv_get.title": "Show a CV",
   "mcp.tool.cv_update.title": "Edit a CV",
   "mcp.tool.cv_export_pdf.title": "Make a PDF",
+  "mcp.tool.cv_consent_copy.title": "General CV with the company's clause",
   "mcp.tool.answers_search.title": "Search the answer bank",
   "mcp.tool.answer_save.title": "Save an answer",
   "mcp.tool.answer_draft.title": "Draft an answer",
@@ -476,6 +485,13 @@ export const mcpEn: Record<keyof typeof mcpPl, string> = {
     "Chrome was not found, so the PDF can't be made. Set CHROME_PATH, or open {link} and print to PDF.",
   "mcp.cv.pdfFailed": "The PDF for “{title}” could not be made. Try from {link}.",
   "mcp.cv.pdfSaved": "PDF saved: {path}",
+  "mcp.consent.done":
+    "Done: the CV for this offer (id {id}) is a copy of your general CV, and its GDPR clause now names “{company}”. Nothing else changed and no model tailored it. PDF: cv_export_pdf with id {id}, edit: {link}",
+  "mcp.consent.exists":
+    "This offer already has a CV (id {id}, {link}). Nothing changed. To replace it with a copy of the general CV, call again with replace: true; its current text stays in the version history.",
+  "mcp.consent.noContent":
+    "This general CV is only an uploaded PDF. Create an editable version of it at {link}, then try again.",
+  "mcp.consent.noCompany": "The offer has no company name. Give it in company.",
 
   "mcp.answers.head": "Answers ({n}):",
   "mcp.answers.none": "No matching answers. Write a new one with answer_draft.",

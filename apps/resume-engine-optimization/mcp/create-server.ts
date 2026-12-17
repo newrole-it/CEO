@@ -7,6 +7,7 @@ import { registerAnswerTools } from "./tools-answers"
 import { registerApplicationTools } from "./tools-applications"
 import { registerCvTools } from "./tools-cv"
 import { registerCareerTools } from "./tools-career"
+import { registerConsentTools } from "./tools-consent"
 
 /**
  * What a server shared by several people offers: each person's own records. It holds no index of
@@ -64,6 +65,7 @@ export function createServer({ locale }: { locale: Locale }) {
   registerTools(target, locale)
   registerApplicationTools(target, locale)
   registerCvTools(target, locale)
+  registerConsentTools(target, locale)
   registerAnswerTools(target, locale)
   registerCareerTools(target, locale)
   registerPrompts(target, locale)

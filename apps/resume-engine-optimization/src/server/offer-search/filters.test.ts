@@ -220,3 +220,43 @@ test("profilePatch writes the profile fields", () => {
     relocation: true,
   })
 })
+
+describe("country filter", () => {
+  test("old filters read country as null", () => {
+    const { country: _country, ...old } = filtersFromProfile(null)
+    expect(SearchFilters.parse(old).country).toBeNull()
+  })
+
+  test("profile in Warszawa proposes PL", () => {
+    expect(filtersFromProfile(profile({ homeCity: "Warszawa" })).country).toBe("PL")
+  })
+
+  test("profile in Berlin proposes DE", () => {
+    expect(filtersFromProfile(profile({ homeCity: "Berlin" })).country).toBe("DE")
+  })
+
+  test("the first place that names a country wins", () => {
+    const f = filtersFromProfile(profile({ homeCity: "Remote", locations: ["Berlin", "Warszawa"] }))
+    expect(f.country).toBe("DE")
+  })
+
+  test('profile "Remote" only proposes PL', () => {
+    expect(filtersFromProfile(profile({ homeCity: "Remote" })).country).toBe("PL")
+  })
+
+  test("no profile proposes PL", () => {
+    expect(filtersFromProfile(null).country).toBe("PL")
+  })
+
+  test("country must be an ISO alpha-2 code", () => {
+    expect(SearchFilters.safeParse({ ...filtersFromProfile(null), country: "pl" }).success).toBe(
+      false
+    )
+  })
+
+  test("profilePatch does not carry country and filtersDiffer ignores it", () => {
+    const f = { ...filtersFromProfile(null), country: "DE" }
+    expect(profilePatch(f)).not.toHaveProperty("country")
+    expect(filtersDiffer(f, { ...f, country: null })).toBe(false)
+  })
+})

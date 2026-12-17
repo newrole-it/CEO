@@ -16,7 +16,7 @@ import type { SearchFilters } from "src/shared/offer-search"
 export type LabFilters = SearchFilters
 
 /** A posting's link as newrole.it reads it next: an http(s) URL, never javascript: or data:. */
-const PostingUrl = z
+export const PostingUrl = z
   .string()
   .max(2048)
   .url()
@@ -65,6 +65,18 @@ const LabStatusSchema = z.object({
   lastCrawlAt: z.string().nullable(),
 })
 export type LabStatus = z.infer<typeof LabStatusSchema>
+
+const BrowseMatch = LabMatch.extend({ id: z.string(), remoteRegions: z.array(z.string()) })
+export type BrowseMatch = z.infer<typeof BrowseMatch>
+
+/** The lab's POST /api/browse reply (apps/jobs-lab/src/server/browse.ts BrowseReply). */
+const BrowseReplySchema = z.object({
+  country: z.string().nullable(),
+  expansion: z.enum(["llm", "example", "minimal"]),
+  total: z.number(),
+  matches: z.array(BrowseMatch),
+})
+export type BrowseReply = z.infer<typeof BrowseReplySchema>
 
 const StartReply = z.object({ runId: z.string(), started: z.boolean() })
 
@@ -144,6 +156,14 @@ export function createLabClient(config: LabConfig, fetchImpl: typeof fetch = fet
         body: JSON.stringify({ requester, locale, filters }),
       })
       return parsed(response, StartReply)
+    },
+    /** The whole index scored against the filters at once; no requester, nothing is kept. */
+    async browse(locale: string, filters: LabFilters): Promise<BrowseReply> {
+      const response = await call("/api/browse", {
+        method: "POST",
+        body: JSON.stringify({ locale, filters }),
+      })
+      return parsed(response, BrowseReplySchema)
     },
     async read(requester: string, runId: string): Promise<LabRun> {
       const response = await call(

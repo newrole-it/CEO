@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util"
 import { z } from "zod"
-import type { Prisma, PrismaClient } from "@newrole/jobs-lab-db"
+import type { Job, Prisma, PrismaClient } from "@newrole/jobs-lab-db"
 import { enqueueSearch, RUN_SEARCH } from "@newrole/job-index/queue"
 import { RELEVANCE_FLOOR } from "@newrole/job-index/index/query"
 import { monthlyBasePln } from "@newrole/job-index/jobs/offer-facts"
@@ -24,6 +24,12 @@ const item = z.string().trim().min(1).max(80)
 export const LabFilters = z
   .object({
     roles: z.array(item).max(5),
+    /** ISO 3166-1 alpha-2, or null (or left out) for anywhere: the listing's location rules (browse.ts). */
+    country: z
+      .string()
+      .regex(/^[A-Z]{2}$/)
+      .nullable()
+      .optional(),
     level: z.string().trim().min(1).max(40).nullable(),
     skills: z.array(item).max(12),
     excluded: z.array(item).max(12),
@@ -52,10 +58,12 @@ export type LabFilters = z.infer<typeof LabFilters>
 
 export const Requester = z.string().regex(/^[A-Za-z0-9_-]{16,128}$/)
 
+export const Locale = z.string().regex(/^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$/)
+
 export const StartBody = z
   .object({
     requester: Requester,
-    locale: z.string().regex(/^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$/),
+    locale: Locale,
     filters: LabFilters,
   })
   .strict()
@@ -281,6 +289,34 @@ function breakdownOf(value: Prisma.JsonValue): {
   return { band, lines }
 }
 
+/** One offer as newrole.it reads it, with the score, band, reason and lines it was given. */
+export function toLabMatch(
+  job: Job & { company: { name: string } },
+  fit: Pick<LabMatch, "score" | "band" | "reason" | "lines">
+): LabMatch {
+  return {
+    url: job.canonicalUrl || job.originalUrl,
+    title: job.title,
+    company: job.company.name,
+    viaIntermediary: job.viaIntermediary,
+    location: job.locationText,
+    workMode: WORK_MODE[job.workplaceType] ?? "unknown",
+    countries: job.countries,
+    seniority: job.seniorityLevel,
+    salaryMin: job.salaryMin,
+    salaryMax: job.salaryMax,
+    salaryCurrency: job.salaryCurrency,
+    payListed: monthlyBasePln(job).listed && !job.salarySourceUrl,
+    publishedAt: job.publishedAt?.toISOString() ?? null,
+    firstSeenAt: job.firstSeenAt.toISOString(),
+    jobStatus: job.status === "POSSIBLY_CLOSED" ? "POSSIBLY_CLOSED" : "ACTIVE",
+    score: fit.score,
+    band: fit.band,
+    reason: fit.reason,
+    lines: fit.lines,
+  }
+}
+
 const PAGE = 200
 
 /**
@@ -338,27 +374,14 @@ export async function readSearch(
       const job = row.job
       if (titleExcluded(job.title, excluded)) continue
       const breakdown = breakdownOf(row.scoreBreakdown)
-      matches.push({
-        url: job.canonicalUrl || job.originalUrl,
-        title: job.title,
-        company: job.company.name,
-        viaIntermediary: job.viaIntermediary,
-        location: job.locationText,
-        workMode: WORK_MODE[job.workplaceType] ?? "unknown",
-        countries: job.countries,
-        seniority: job.seniorityLevel,
-        salaryMin: job.salaryMin,
-        salaryMax: job.salaryMax,
-        salaryCurrency: job.salaryCurrency,
-        payListed: monthlyBasePln(job).listed && !job.salarySourceUrl,
-        publishedAt: job.publishedAt?.toISOString() ?? null,
-        firstSeenAt: job.firstSeenAt.toISOString(),
-        jobStatus: job.status === "POSSIBLY_CLOSED" ? "POSSIBLY_CLOSED" : "ACTIVE",
-        score: row.score,
-        band: breakdown.band ?? bandFor(row.score),
-        reason: row.reason,
-        lines: breakdown.lines,
-      })
+      matches.push(
+        toLabMatch(job, {
+          score: row.score,
+          band: breakdown.band ?? bandFor(row.score),
+          reason: row.reason,
+          lines: breakdown.lines,
+        })
+      )
       if (matches.length === MATCH_LIMIT) break
     }
     if (page.length < PAGE) break

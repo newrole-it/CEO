@@ -55,8 +55,9 @@
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-/* "Popraw z AI" in the side panel (ImproveTab.tsx) */
-.cvt-ai__modes {
+/* "Popraw z AI" in the side panel (ImproveTab.tsx), and what to send on the start page (TailorStart.tsx) */
+.cvt-ai__modes,
+.cvt-start__modes {
   display: grid;
   gap: 8px;
   min-width: 0;
@@ -64,7 +65,8 @@
   padding: 0;
   border: 0;
 }
-.cvt-ai__modes legend {
+.cvt-ai__modes legend,
+.cvt-start__modes legend {
   margin-bottom: 4px;
   padding: 0;
   font-weight: 600;

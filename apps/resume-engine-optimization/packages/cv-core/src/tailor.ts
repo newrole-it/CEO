@@ -141,6 +141,11 @@ export const TailorNotes = z.object({
   match: MatchNotes.optional().catch(undefined),
   /** Additions waiting for the person's answer. Documents tailored before this have none. */
   proposals: z.array(TailorProposal).optional().catch(undefined),
+  /**
+   * The general CV as it was, with only its consent clause naming the offer's company: no model
+   * read the offer or wrote anything (consentCopyForJob in the app).
+   */
+  consentOnly: z.boolean().optional(),
 })
 export type TailorNotes = z.infer<typeof TailorNotes>
 

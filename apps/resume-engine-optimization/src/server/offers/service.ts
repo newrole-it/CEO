@@ -76,7 +76,10 @@ function cleanText(text: string | null | undefined): string | null {
 /**
  * A job board's or LinkedIn's page is read for the person when they tailor (a person's read in
  * @newrole/offers), kept in memory for 15 minutes and never stored: their terms forbid copying the
- * listings. Only a text the person pastes is kept for such an offer.
+ * listings. Only a text from the person is kept for such an offer, in their own copy (UserOffer)
+ * and never in the index: one they paste, or the one the extension takes from the page they have
+ * open when they click "Dopasuj CV" there (src/server/offers/quick-tailor.ts). The owner decided
+ * on 2026-12-06 that the latter counts as the person's own text.
  */
 export function readOnlyWhenTailoring(url: string): boolean {
   try {
