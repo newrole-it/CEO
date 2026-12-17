@@ -665,7 +665,10 @@ describe('"Dopasuj CV" in the panel', () => {
   })
 
   it("keeps the offer from what the page names when the app cannot read the address", async () => {
-    setPage("Java Developer - Acme", posting("Acme", "Java Developer"))
+    setPage(
+      "Java Developer - Acme",
+      `${posting("Acme", "Java Developer")}<main><p>${"We need a Java developer for payments. ".repeat(8)}</p></main>`
+    )
     const seen: Message[] = []
     const kept = {
       offer: { jobId: "j1", company: "Acme", title: "Java Developer", path: "/offers/j1" },
@@ -686,11 +689,94 @@ describe('"Dopasuj CV" in the panel', () => {
     const added = seen.find((message) => message.type === "applyAdd")!
     const [item] = added.items as { url: string; title: string; company: string; text?: string }[]
     expect(item).toMatchObject({ url: location.href, title: "Java Developer", company: "Acme" })
-    // not a job board: the text of the open page goes with it, so the CV can be written
-    expect(item.text).toContain("Java Developer")
+    // the text of the open page goes with it, so the CV is not written blind
+    expect(item.text).toContain("We need a Java developer for payments.")
     expect(shadow?.textContent).not.toContain("Nie umiem sam odczytać tej strony.")
     const followed = seen.filter((message) => message.type === "offerFit").at(-1)!
     expect(followed.jobId).toBe("j1")
+  })
+
+  describe("on a job board that refuses the app", () => {
+    const DESCRIPTION = `<p>${"We build data platforms for banks. ".repeat(12)}</p><ul><li>Kotlin</li></ul>`
+    const withText = (company: string, title: string) =>
+      `<h1>${title}</h1><script type="application/ld+json">${JSON.stringify({
+        "@type": "JobPosting",
+        title,
+        description: DESCRIPTION,
+        hiringOrganization: { name: company },
+      })}</script>`
+    const onBoard = (hostname: string) =>
+      vi.spyOn(window, "location", "get").mockReturnValue({
+        ...window.location,
+        hostname,
+        href: `https://${hostname}/praca/architect,oferta,1`,
+        pathname: "/praca/architect,oferta,1",
+        search: "",
+      } as Location)
+
+    it("sends the open offer's text with Tailor CV, before asking the app to read the page", async () => {
+      onBoard("theprotocol.it")
+      setPage("Architect - Acme", withText("Acme", "Architect"))
+      const seen: Message[] = []
+      const kept = {
+        offer: { jobId: "j1", company: "Acme", title: "Architect", path: "/offers/j1" },
+        cv: null,
+        run: { state: "running", steps: [], error: null },
+      }
+      const base = fitting([{ offer: null, cv: null, run: null }, kept], seen)
+      await load((message) =>
+        message.type === "applyAdd"
+          ? (seen.push(message), { ok: true, data: { results: [{ code: "queued", jobId: "j1" }] } })
+          : base(message)
+      )
+      button()?.click()
+      await flush()
+      const [item] = seen.find((message) => message.type === "applyAdd")!.items as {
+        text: string
+        company: string
+      }[]
+      expect(item.company).toBe("Acme")
+      expect(item.text).toContain("We build data platforms for banks.")
+      expect(item.text).toContain("Kotlin")
+      expect(item.text).not.toContain("<p>")
+      expect(seen.some((message) => message.type === "tailorOffer")).toBe(false)
+    })
+
+    it("sends the text once when a listed offer waited for it, and nothing for one that did not", async () => {
+      onBoard("theprotocol.it")
+      setPage("Architect - Acme", withText("Acme", "Architect"))
+      const seen: Message[] = []
+      const waiting = {
+        offer: { jobId: "j1", company: "Acme", title: "Architect", path: "/offers/j1" },
+        cv: null,
+        run: { state: "failed", steps: [], error: "needs-text" },
+      }
+      await load(fitting([waiting], seen))
+      await flush()
+      const texts = seen.filter((message) => message.type === "applyText")
+      expect(texts).toHaveLength(1)
+      expect(String(texts[0].text)).toContain("We build data platforms for banks.")
+
+      const other: Message[] = []
+      const failed = { ...waiting, run: { state: "failed", steps: [], error: "llm-failed" } }
+      await load(fitting([failed], other))
+      await flush()
+      expect(other.some((message) => message.type === "applyText")).toBe(false)
+    })
+
+    it("never sends a LinkedIn page's text this way", async () => {
+      onBoard("www.linkedin.com")
+      setPage("Architect | Acme | LinkedIn", withText("Acme", "Architect"))
+      const seen: Message[] = []
+      const waiting = {
+        offer: { jobId: "j1", company: "Acme", title: "Architect", path: "/offers/j1" },
+        cv: null,
+        run: { state: "failed", steps: [], error: "needs-text" },
+      }
+      await load(fitting([waiting], seen))
+      await flush()
+      expect(seen.some((message) => message.type === "applyText")).toBe(false)
+    })
   })
 
   it("asks for the offer's text when the app has none for a LinkedIn offer", async () => {

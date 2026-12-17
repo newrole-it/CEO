@@ -7,6 +7,7 @@ import { mergeStep } from "src/server/cv/tailor-progress"
 import { tailorCvForJob } from "src/server/cv/tailor"
 import { CvError, type CvLanguage } from "src/server/cv/service"
 import { readOnlyWhenTailoring } from "src/server/offers/service"
+import { readOfferTextById } from "src/server/offers/text"
 import { CV_TAILOR } from "src/server/queue/enqueue"
 import { TaskDeferred, registerTaskHandler } from "src/server/queue/handlers"
 import type { HttpClient } from "src/server/security/safe-fetch"
@@ -34,6 +35,9 @@ export type TailorTaskState = {
   error: string | null
   taskId: string
 }
+
+/** Less text than this says too little to tailor a CV by (MIN_TEXT in ./service.ts). */
+const MIN_OFFER_TEXT = 200
 
 /** How long a task waits when the person's hourly cap of offer pages read is spent. */
 const DEFER_MS = 60 * 60_000
@@ -140,6 +144,14 @@ export async function runCvTailor(
         await assertOfferReadLimit(userId)
       } catch {
         throw new TaskDeferred(new Date(Date.now() + DEFER_MS))
+      }
+      // A board that refuses the app's request (theprotocol.it answers 403, checked 2026-12-10)
+      // leaves no text, and a CV written from the title alone is written blind. The offer waits
+      // for the text of the page the person opens (the extension sends it), as LinkedIn's do.
+      // The read is cached, so tailorCvForJob below does not read the page again.
+      const read = await readOfferTextById(jobId, deps.http)
+      if (read && read.origin !== "withheld" && read.text.trim().length < MIN_OFFER_TEXT) {
+        throw new Error("needs-text")
       }
     }
   }

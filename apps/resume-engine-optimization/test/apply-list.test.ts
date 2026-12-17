@@ -226,6 +226,29 @@ test("missing company or title on an unknown link is invalid", async () => {
   assert.equal(await db.userOffer.count({ where: { userId: user.id } }), 0)
 })
 
+test("the text of the opened page starts a board offer that waited for it", async () => {
+  const user = await makeUser()
+  const url = `https://theprotocol.it/praca/${stamp}-opened,oferta,1`
+  const [added] = await addToApplyList(
+    user.id,
+    [{ url, company: `Opened ${stamp}`, title: "Architect" }],
+    "pl"
+  )
+  await db.backgroundTask.updateMany({
+    where: { type: CV_TAILOR, AND: [{ payload: { path: ["jobId"], equals: added.jobId! } }] },
+    data: { status: "DEAD", lastError: "needs-text" },
+  })
+  assert.deepEqual(await setApplyText(user.id, url, "too short", "pl"), { code: "too-short" })
+  const answer = await setApplyText(user.id, `${url}?s=1&searchId=x`, "Duties. ".repeat(40), "pl")
+  assert.deepEqual(answer, { code: "queued", jobId: added.jobId })
+  const offer = await db.userOffer.findUniqueOrThrow({
+    where: { userId_jobId: { userId: user.id, jobId: added.jobId! } },
+  })
+  assert.equal(offer.textOrigin, "pasted")
+  const [row] = await listApplyList(user.id)
+  assert.equal(row.state, "waiting")
+})
+
 test("listApplyList states", async () => {
   const user = await makeUser()
   const add = async (slug: string, url?: string) => {
@@ -245,6 +268,17 @@ test("listApplyList states", async () => {
   const waiting = await add("waiting")
   const failed = await add("failed")
   const ready = await add("ready")
+  const refused = await add("refused")
+  await db.backgroundTask.updateMany({
+    where: {
+      type: CV_TAILOR,
+      AND: [
+        { payload: { path: ["userId"], equals: user.id } },
+        { payload: { path: ["jobId"], equals: refused } },
+      ],
+    },
+    data: { status: "DEAD", lastError: "needs-text" },
+  })
   const needsText = await add(
     "needs",
     `https://www.linkedin.com/jobs/view/${Date.now()}${stamp}-l/`
@@ -261,7 +295,10 @@ test("listApplyList states", async () => {
   })
   const cv = await makeCv(user.id, ready, `Lready ${stamp}`, "Role ready")
   const rows = new Map((await listApplyList(user.id)).map((row) => [row.jobId, row]))
-  assert.equal(rows.size, 4)
+  assert.equal(rows.size, 5)
+  // a board that refused the app: the offer waits for the page's text, it did not fail
+  assert.equal(rows.get(refused)?.state, "needs-text")
+  assert.equal(rows.get(refused)?.error, null)
   assert.equal(rows.get(waiting)?.state, "waiting")
   assert.equal(rows.get(failed)?.state, "failed")
   assert.equal(rows.get(failed)?.error, "no-base")
