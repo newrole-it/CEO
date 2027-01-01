@@ -552,29 +552,45 @@ export function CopyButton({
   iconOnly?: boolean
 }) {
   const { t } = useUiCopy()
-  const [done, setDone] = useState(false)
+  const [state, setState] = useState<"idle" | "done" | "failed">("idle")
   useEffect(() => {
-    if (!done) return
-    const timer = window.setTimeout(() => setDone(false), 2000)
+    if (state === "idle") return
+    const timer = window.setTimeout(() => setState("idle"), 2000)
     return () => window.clearTimeout(timer)
-  }, [done])
+  }, [state])
+  const shown =
+    state === "done"
+      ? t("common.copied")
+      : state === "failed"
+        ? t("common.copyFailed")
+        : (label ?? t("common.copy"))
   return (
     <Button
       size={size}
       variant={variant}
       iconOnly={iconOnly}
-      aria-label={iconOnly ? (done ? t("common.copied") : (label ?? t("common.copy"))) : undefined}
-      icon={done ? <Check /> : <Copy />}
+      aria-label={iconOnly ? shown : undefined}
+      icon={state === "done" ? <Check /> : <Copy />}
       onClick={() => {
-        void navigator.clipboard?.writeText(text).then(
-          () => setDone(true),
-          () => setDone(false)
+        const clipboard = typeof navigator === "undefined" ? undefined : navigator.clipboard
+        if (!clipboard) {
+          setState("failed")
+          return
+        }
+        let written: Promise<void>
+        try {
+          written = Promise.resolve(clipboard.writeText(text))
+        } catch {
+          setState("failed")
+          return
+        }
+        void written.then(
+          () => setState("done"),
+          () => setState("failed")
         )
       }}
     >
-      {iconOnly ? null : (
-        <span aria-live="polite">{done ? t("common.copied") : (label ?? t("common.copy"))}</span>
-      )}
+      {iconOnly ? null : <span aria-live="polite">{shown}</span>}
     </Button>
   )
 }
