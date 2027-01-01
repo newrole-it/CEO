@@ -28,6 +28,20 @@ When you change something people can notice, add a line under Unreleased in the 
 - Offers on theprotocol.it can be tailored again. The site refuses newrole.it's own request for the page (it answers 403), so the CV used to be written from the title alone or the offer could not be read at all. On a job board the extension now sends the offer's text from the page you have open, and an offer ticked on a results list whose page cannot be read waits as "Needs the offer text" until you open it, instead of getting a CV written blind. LinkedIn works as before.
 - "Tailor CV" in the extension no longer ends with nothing saved when newrole.it cannot read the page by itself: when the page names the company and the role, the offer is added to your offers and your apply list from them.
 
+## 0.4.0 (2027-01-01)
+
+### Nowe
+
+- Napraw test, który raz przechodzi, a raz nie: „Testy całych dróg”
+- Przycisk „Kopiuj” mówi, gdy kopiowanie się nie uda
+- Find work as a list that opens at once, from the jobs lab's /api/browse (#54)
+- sections in the active list, silent applications sink by themselves (#49)
+- side panel with a chat for answers, applications in progress, forms of listed offers fill by themselves
+
+### Poprawki
+
+- on a job board the extension sends the offer's text from the open page (#53)
+
 ## 0.3.0 (2026-12-06)
 
 ### Added
