@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { Prisma } from "@prisma/client"
 import db from "db"
 import { isAggregatorHost } from "@newrole/offers/hosts"
 import { stripPersonalData } from "@newrole/offers/hygiene"
@@ -100,11 +101,19 @@ export async function keepOffer(
   const textFields = text
     ? { text, textOrigin: copy!.origin, textReadAt: new Date() }
     : ({} as Record<string, never>)
-  await db.userOffer.upsert({
-    where: { userId_jobId: { userId, jobId } },
-    create: { userId, jobId, ...textFields },
-    update: textFields,
-  })
+  const save = () =>
+    db.userOffer.upsert({
+      where: { userId_jobId: { userId, jobId } },
+      create: { userId, jobId, ...textFields },
+      update: textFields,
+    })
+  try {
+    await save()
+  } catch (error) {
+    // Two adds at once both saw no row and both tried to create it: the row now exists, so update it.
+    if (!(error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002")) throw error
+    await save()
+  }
 }
 
 /** The person's copy, read from the source when they have none yet. Never throws. */
