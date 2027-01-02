@@ -6,6 +6,8 @@ When you change something people can notice, add a line under Unreleased in the 
 
 ## Unreleased
 
+## 0.4.0 (2027-01-01)
+
 ### Added
 
 - Side panel in the Chrome extension. It stays open next to the page and shows the application in the tab you are looking at: the form's fields, with the AI drafts to check and the empty required fields first. In its chat you say how to answer: a message about the whole application ("I expect 25,000 PLN on B2B, I can start in March") is kept as an instruction and the drafts already in the form are written again; click a field in the form or in the panel and the next message rewrites only that field. An instruction can be kept for every application. The instructions stay in the browser and go to the app only with a fill.
@@ -27,20 +29,6 @@ When you change something people can notice, add a line under Unreleased in the 
 - The "Copy" button now says "Not copied" for 2 seconds when the browser refuses access to the clipboard or has none, instead of doing nothing, so you do not paste old clipboard content by mistake.
 - Offers on theprotocol.it can be tailored again. The site refuses newrole.it's own request for the page (it answers 403), so the CV used to be written from the title alone or the offer could not be read at all. On a job board the extension now sends the offer's text from the page you have open, and an offer ticked on a results list whose page cannot be read waits as "Needs the offer text" until you open it, instead of getting a CV written blind. LinkedIn works as before.
 - "Tailor CV" in the extension no longer ends with nothing saved when newrole.it cannot read the page by itself: when the page names the company and the role, the offer is added to your offers and your apply list from them.
-
-## 0.4.0 (2027-01-01)
-
-### Nowe
-
-- Napraw test, który raz przechodzi, a raz nie: „Testy całych dróg”
-- Przycisk „Kopiuj” mówi, gdy kopiowanie się nie uda
-- Find work as a list that opens at once, from the jobs lab's /api/browse (#54)
-- sections in the active list, silent applications sink by themselves (#49)
-- side panel with a chat for answers, applications in progress, forms of listed offers fill by themselves
-
-### Poprawki
-
-- on a job board the extension sends the offer's text from the open page (#53)
 
 ## 0.3.0 (2026-12-06)
 
